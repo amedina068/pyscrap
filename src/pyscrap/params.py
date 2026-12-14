@@ -1,0 +1,81 @@
+"""Parse and check the query params of one scrape request.
+
+The scrape route and the playground both use parse_scrape_params().
+Unknown params are ignored.
+"""
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+# This server does not support these ScrapingBee params (PLAN 4.9).
+UNSUPPORTED = (
+    "screenshot",
+    "screenshot_full_page",
+    "screenshot_selector",
+    "js_scenario",
+    "json_response",
+    "session_id",
+    "own_proxy",
+    "stealth_proxy",
+    "ai_query",
+    "ai_extract_rules",
+)
+
+
+class ParamError(Exception):
+    """A param is missing or not valid. The API answers 400 with this message."""
+
+
+@dataclass(frozen=True)
+class ScrapeParams:
+    url: str
+    rules: Any
+    render_js: bool
+    forward_headers: bool
+    block_resources: bool
+    wait_for: str | None
+    wait_ms: int
+    # The timeout of the caller in seconds, or None.
+    timeout: float | None
+    country_code: str
+
+
+def _flag(value: str | None, default: bool) -> bool:
+    if value is None or value == "":
+        return default
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def parse_scrape_params(params: Mapping[str, str]) -> ScrapeParams:
+    """Return the checked params, or raise ParamError."""
+    for name in UNSUPPORTED:
+        if params.get(name, "").strip().lower() not in ("", "0", "false"):
+            raise ParamError(f"{name} is not supported by this server")
+
+    url = params.get("url")
+    if not url:
+        raise ParamError("The url parameter is required")
+
+    rules = None
+    if params.get("extract_rules"):
+        try:
+            rules = json.loads(params["extract_rules"])
+        except json.JSONDecodeError as exc:
+            raise ParamError(f"extract_rules is not valid JSON: {exc}") from exc
+
+    wait = params.get("wait", "")
+    timeout = params.get("timeout", "")
+    return ScrapeParams(
+        url=url,
+        rules=rules,
+        # ScrapingBee renders JavaScript by default. Clients depend on that default.
+        render_js=_flag(params.get("render_js"), True),
+        forward_headers=_flag(params.get("forward_headers"), False),
+        block_resources=_flag(params.get("block_resources"), True),
+        wait_for=params.get("wait_for") or None,
+        wait_ms=min(int(wait), 35000) if wait.isdigit() else 0,
+        timeout=int(timeout) / 1000 if timeout.isdigit() else None,
+        country_code=params.get("country_code", "").lower(),
+    )

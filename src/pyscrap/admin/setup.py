@@ -1,16 +1,14 @@
-"""The public setup routes. They work only while no owner exists."""
+"""The setup routes. routers.public serves them. They work only while no owner exists."""
 
 import asyncio
 from functools import partial
 
-from fastapi import APIRouter, Request, Response
+from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .. import owner
 from . import auth
-
-router = APIRouter(prefix="/admin/api")
 
 
 class SetupBody(BaseModel):
@@ -26,12 +24,10 @@ def problem(status: int, message: str, field: str) -> JSONResponse:
 OWNER_EXISTS = "This instance already has an owner. Log in with the password."
 
 
-@router.get("/setup/status")
 async def setup_status(request: Request) -> dict[str, bool]:
     return {"needs_setup": not await request.app.state.db.read(owner.exists)}
 
 
-@router.post("/setup")
 async def setup(body: SetupBody, request: Request) -> Response:
     database = request.app.state.db
     data_dir = auth.config_of(request.app).data_dir

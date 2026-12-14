@@ -6,11 +6,13 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel
 
 from .. import owner
-from . import auth
+from . import auth, setup
 from .setup import problem
 
 public = APIRouter(prefix="/admin/api")
 private = APIRouter(prefix="/admin/api", dependencies=[Depends(auth.require_session)])
+public.add_api_route("/setup/status", setup.setup_status, methods=["GET"])
+public.add_api_route("/setup", setup.setup, methods=["POST"])
 
 
 class LoginBody(BaseModel):

@@ -15,7 +15,7 @@ from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import JSONResponse, Response
 
 from . import cloudflare, db, fetch, keyfile, keys, requestlog
-from .admin import auth, routers, setup
+from .admin import auth, routers
 from .config import Settings
 from .params import ParamError, parse_scrape_params
 from .scrape import SANDBOX, error_response, run_scrape
@@ -58,7 +58,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The requests in flight for each database key. One process serves the API.
     app.state.in_flight = Counter()
     app.include_router(router)
-    app.include_router(setup.router)
     app.include_router(routers.public)
     app.include_router(routers.private)
 

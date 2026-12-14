@@ -1,6 +1,9 @@
 import pytest
+from fastapi.testclient import TestClient
 
 from pyscrap import db, owner
+from pyscrap.admin import routers
+from pyscrap.app import create_app
 from pyscrap.config import settings
 
 ORIGIN = {"origin": "http://testserver"}
@@ -51,3 +54,16 @@ def test_a_wrong_password_or_a_bad_stored_hash_fails(owned):
     conn.execute("UPDATE owner SET password_hash = 'scrypt$x'")
     conn.close()
     assert login(owned).status_code == 401
+
+
+def test_only_3_routes_are_public_and_a_new_private_route_needs_a_session(monkeypatch):
+    public = {("/admin/api/setup/status", "GET"), ("/admin/api/setup", "POST")}
+    public.add(("/admin/api/login", "POST"))
+    assert {(route.path, *route.methods) for route in routers.public.routes} == public
+    monkeypatch.setattr(routers.private, "routes", list(routers.private.routes))
+    routers.private.add_api_route("/dummy", lambda: {"ok": True})
+    with TestClient(create_app()) as client:
+        assert client.get("/admin/api/dummy").status_code == 401
+        body = {"token": owner.new_token(settings().data_dir), "password": PASSWORD}
+        assert client.post("/admin/api/setup", json=body, headers=ORIGIN).status_code == 204
+        assert client.get("/admin/api/dummy").json() == {"ok": True}

@@ -27,6 +27,9 @@ def test_secret_values_and_userinfo_become_stars(text, expected):
         ("https://example.com/?api_k%65y=S2", "S2"),
         ("https://example.com/?r=a%3Ftoken%3DS5", "S5"),
         ("https://u:p@ss@example.com/", "ss@"),
+        ("https://example.com/?next=https://y/%253Ftoken%253DS7", "S7"),
+        ("https://example.com/?next=%25253Fapi_k%252565y%25253DS9", "S9"),
+        ("https://example.com/?q=1%23token=S8", "S8"),
     ],
 )
 def test_hard_cases_keep_no_secret(text, secret):

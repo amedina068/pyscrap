@@ -1,10 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { queryClient } from './api'
 import { App } from './App'
-
-// No automatic retry: a 401 must not repeat, and the boot page has a Retry button.
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+import './styles.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

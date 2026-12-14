@@ -11,6 +11,7 @@ from . import cloudflare, fetch, requestlog
 from .config import settings
 from .extract import RuleError, extract
 from .params import ScrapeParams
+from .redact import redact
 
 log = logging.getLogger("pyscrap")
 
@@ -115,7 +116,7 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
     except fetch.ForbiddenTarget as exc:
         return _failed(400, str(exc), fetch.BLOCKED, transport)
     except fetch.FetchError as exc:
-        log.warning("fetch failed host=%s js=%s error=%s", host, p.render_js, exc)
+        log.warning("fetch failed host=%s js=%s error=%s", host, p.render_js, redact(str(exc)))
         message = f"The target could not be read: {exc}"
         if exc.kind == fetch.TIMEOUT:
             message = f"The target did not answer in {timeout:g} s"

@@ -1,21 +1,9 @@
 import sqlite3
-import subprocess
-import sys
-import time
 
 import pytest
+from fixtures.race import race
 
 from pyscrap import db
-
-RACE = """
-import sys, time
-from pathlib import Path
-from pyscrap import db
-go = Path(sys.argv[1])
-while not go.exists():
-    time.sleep(0.001)
-db.migrate(Path(sys.argv[2]), Path(sys.argv[3]))
-"""
 
 
 @pytest.fixture
@@ -56,13 +44,9 @@ def test_failed_file_leaves_no_partial_table(tmp_path, folder):
 
 
 def test_two_processes_migrate_at_once(tmp_path, folder):
-    path, go = tmp_path / "pyscrap.db", tmp_path / "go"
-    args = [sys.executable, "-c", RACE, str(go), str(path), str(folder)]
-    procs = [subprocess.Popen(args, stderr=subprocess.PIPE, text=True) for _ in range(2)]
-    time.sleep(0.5)
-    go.touch()
-    results = [(proc.wait(30), proc.stderr.read()) for proc in procs]
-    assert results == [(0, ""), (0, "")]
+    path = tmp_path / "pyscrap.db"
+    code = f"from pyscrap import db\ndb.migrate(Path({str(path)!r}), Path({str(folder)!r}))"
+    assert race(tmp_path, code) == [(0, "", ""), (0, "", "")]
     assert user_version(path) == 1
 
 

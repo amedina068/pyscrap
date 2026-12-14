@@ -5,17 +5,25 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
+
+from . import clock
 
 MIGRATIONS = resources.files("pyscrap") / "migrations"
 
 
 class SchemaTooNewError(RuntimeError):
     pass
+
+
+def _is_busy(error: sqlite3.OperationalError) -> bool:
+    # The low byte is the primary code. SQLITE_BUSY_RECOVERY (261) is also a busy error.
+    return error.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -30,12 +38,25 @@ def connect(path: Path) -> sqlite3.Connection:
             conn.execute("PRAGMA journal_mode = WAL")
             break
         except sqlite3.OperationalError as error:
-            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() > deadline:
+            if not _is_busy(error) or time.monotonic() > deadline:
                 raise
             time.sleep(0.01)
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+@contextmanager
+def _immediate(conn: sqlite3.Connection) -> Iterator[None]:
+    """One BEGIN IMMEDIATE transaction. Any error, also in COMMIT, rolls it back."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
 
 
 def _user_version(conn: sqlite3.Connection) -> int:
@@ -65,16 +86,10 @@ def migrate(path: Path, folder: Traversable = MIGRATIONS) -> int:
         for number, file in files:
             if number <= version:
                 continue
-            conn.execute("BEGIN IMMEDIATE")
-            try:
+            with _immediate(conn):
                 if _user_version(conn) < number:
                     conn.executescript(file.read_text())
                     conn.execute(f"PRAGMA user_version = {number}")
-                conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
         return _user_version(conn)
     finally:
         conn.close()
@@ -94,16 +109,8 @@ class Database:
         return await asyncio.wrap_future(self._writer.submit(self._transaction, fn))
 
     def _transaction[T](self, fn: Callable[[sqlite3.Connection], T]) -> T:
-        conn = self._write_conn
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            result = fn(conn)
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        conn.execute("COMMIT")
-        return result
+        with _immediate(self._write_conn):
+            return fn(self._write_conn)
 
     async def read[T](self, fn: Callable[[sqlite3.Connection], T]) -> T:
         """Run fn(conn) off the event loop on the read connection of the worker thread."""
@@ -125,3 +132,15 @@ class Database:
             for conn in self._read_conns:
                 conn.close()
             self._read_conns.clear()
+
+
+async def add_usage(database: Database, key_id: int) -> None:
+    """Add 1 to the usage of the key in the current UTC month."""
+    month = clock.now().strftime("%Y-%m")
+    await database.write(
+        lambda conn: conn.execute(
+            "INSERT INTO key_usage (key_id, month, count) VALUES (?, ?, 1)"
+            " ON CONFLICT (key_id, month) DO UPDATE SET count = count + 1",
+            (key_id, month),
+        )
+    )

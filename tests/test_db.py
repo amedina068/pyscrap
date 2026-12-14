@@ -1,3 +1,4 @@
+import asyncio
 import sqlite3
 import threading
 import time
@@ -48,6 +49,20 @@ async def test_failed_write_rolls_back(database):
     assert count == 0
 
 
+async def test_failed_commit_does_not_block_the_next_write(database):
+    schema = (
+        "CREATE TABLE p (id INTEGER PRIMARY KEY);"
+        "CREATE TABLE c (p INTEGER REFERENCES p (id) DEFERRABLE INITIALLY DEFERRED);"
+    )
+    await database.write(lambda conn: conn.executescript(schema))
+    # The deferred foreign key fails at COMMIT, not in the body.
+    with pytest.raises(sqlite3.IntegrityError):
+        await database.write(lambda conn: conn.execute("INSERT INTO c VALUES (1)"))
+    await database.write(lambda conn: conn.execute("INSERT INTO p VALUES (1)"))
+    count = await database.read(lambda conn: conn.execute("SELECT count(*) FROM p").fetchone()[0])
+    assert count == 1
+
+
 async def test_held_write_lock_does_not_stall_a_read(database):
     await database.write(lambda conn: conn.execute("CREATE TABLE t (x INTEGER)"))
     # A second writer (for example the CLI process) holds the strongest write lock.
@@ -63,9 +78,26 @@ async def test_held_write_lock_does_not_stall_a_read(database):
     assert elapsed < 0.1
 
 
-async def test_close_stops_the_write_executor(tmp_path):
+async def test_close_stops_the_writer_and_closes_every_read_connection(tmp_path):
     database = db.Database(tmp_path / "pyscrap.db")
-    await database.read(pragma("foreign_keys"))
+
+    def slow_read(conn):  # Each read holds its thread, so the reads use different threads.
+        time.sleep(0.05)
+        return conn
+
+    conns = set(await asyncio.gather(*(database.read(slow_read) for _ in range(3))))
+    assert len(conns) == 3
     database.close()
     with pytest.raises(RuntimeError):
         await database.write(pragma("foreign_keys"))
+    for conn in conns:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            conn.execute("SELECT 1")
+
+
+@pytest.mark.parametrize("code, busy", [(5, True), (261, True), (517, True), (6, False)])
+def test_wal_switch_retries_every_busy_code(code, busy):
+    # 261 is SQLITE_BUSY_RECOVERY and 517 is SQLITE_BUSY_SNAPSHOT. 6 is SQLITE_LOCKED.
+    error = sqlite3.OperationalError("database is locked")
+    error.sqlite_errorcode = code
+    assert db._is_busy(error) is busy

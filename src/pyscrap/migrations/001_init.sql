@@ -17,7 +17,7 @@ CREATE TABLE api_keys (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
   prefix TEXT NOT NULL,
-  hash TEXT NOT NULL,
+  hash TEXT NOT NULL UNIQUE,
   monthly_quota INTEGER,
   max_concurrency INTEGER,
   created_at TEXT NOT NULL,
@@ -28,7 +28,8 @@ CREATE TABLE api_keys (
 CREATE TABLE key_usage (
   key_id INTEGER NOT NULL REFERENCES api_keys (id),
   month TEXT NOT NULL,
-  count INTEGER NOT NULL DEFAULT 0
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (key_id, month)
 );
 
 CREATE TABLE proxies (
@@ -63,3 +64,14 @@ CREATE TABLE request_log (
   bytes INTEGER NOT NULL,
   error TEXT
 );
+
+-- The hourly purge: WHERE created_at < ? ORDER BY created_at LIMIT 5000.
+CREATE INDEX request_log_created ON request_log (created_at);
+
+-- The log screen pages by keyset: WHERE <filter> AND id < ? ORDER BY id DESC LIMIT 50.
+CREATE INDEX request_log_label ON request_log (key_label, id);
+CREATE INDEX request_log_host ON request_log (host, id);
+
+-- Errors only. The query must use the literal status >= 400, not a bound value,
+-- or SQLite cannot use this partial index.
+CREATE INDEX request_log_err ON request_log (id) WHERE status >= 400;

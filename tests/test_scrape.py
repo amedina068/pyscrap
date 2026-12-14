@@ -25,5 +25,6 @@ def test_create_app_uses_its_settings_and_hides_the_docs():
 def test_bearer_key_passes_and_the_api_key_param_wins():
     bearer = {"Authorization": "Bearer k"}
     with TestClient(create_app(Settings(api_keys=["k"], _env_file=None))) as client:
-        assert client.get("/api/v1/", headers=bearer).status_code == 400
+        response = client.get("/api/v1/", headers=bearer)
+        assert response.json() == {"message": "The url parameter is required"}
         assert client.get("/api/v1/", params={"api_key": "x"}, headers=bearer).status_code == 401

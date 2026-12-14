@@ -3,6 +3,7 @@ import subprocess
 import sys
 import time
 
+import pytest
 from cryptography.fernet import Fernet
 
 from pyscrap import keyfile
@@ -29,6 +30,15 @@ def test_first_load_creates_a_private_key(tmp_path):
     assert mode(folder) == 0o700
     assert mode(folder / "secret_key") == 0o600
     assert keyfile.load_secret_key(tmp_path / "data") == key
+
+
+@pytest.mark.parametrize("name, bad, fix", [("secret_key", 0o644, 600), ("", 0o755, 700)])
+def test_load_refuses_open_permissions(tmp_path, name, bad, fix):
+    keyfile.load_secret_key(tmp_path)
+    path = tmp_path / ".secrets" / name
+    path.chmod(bad)
+    with pytest.raises(keyfile.KeyFileError, match=f"chmod {fix} {path}"):
+        keyfile.load_secret_key(tmp_path)
 
 
 def test_the_two_derived_keys_differ(tmp_path):

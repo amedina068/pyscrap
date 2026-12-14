@@ -5,6 +5,7 @@ This module is not named secrets.py, so it does not hide the stdlib secrets modu
 
 import base64
 import os
+import stat
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
@@ -13,18 +14,33 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 KEY_BYTES = 32
 
 
+class KeyFileError(RuntimeError):
+    pass
+
+
 def load_secret_key(data_dir: Path) -> bytes:
-    """Return the secret key. The first call creates $DATA/.secrets (700) and the key (600)."""
+    """Return the secret key. The first call creates $DATA/.secrets (700) and the key (600).
+
+    A folder or a key file with other permissions raises KeyFileError with the chmod fix.
+    """
     folder = data_dir / ".secrets"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    folder.chmod(0o700)
+    _check_mode(folder, 0o700)
     path = folder / "secret_key"
     if not path.exists():
         _create(path)
+    _check_mode(path, 0o600)
     key = path.read_bytes()
     if len(key) != KEY_BYTES:
-        raise ValueError(f"{path} does not hold {KEY_BYTES} bytes. Restore it from a backup.")
+        raise KeyFileError(f"{path} does not hold {KEY_BYTES} bytes. Restore it from a backup.")
     return key
+
+
+def _check_mode(path: Path, want: int) -> None:
+    if (have := stat.S_IMODE(path.stat().st_mode)) != want:
+        raise KeyFileError(
+            f"{path} must have mode {want:o}, not {have:o}. Run: chmod {want:o} {path}"
+        )
 
 
 def _create(path: Path) -> None:

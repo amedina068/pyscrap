@@ -5,6 +5,7 @@ import socket
 
 import pytest
 from conftest import TEST_KEY
+from curl_cffi import CurlOpt
 from fastapi.testclient import TestClient
 from fixtures.ws_sw.server import LISTENER_HOST, PAGE_HOST, PageServer
 
@@ -56,6 +57,39 @@ async def test_resolve_public_checks_the_ipv4_inside_ipv6(dns, address, public):
     else:
         with pytest.raises(fetch.ForbiddenTarget):
             await guard.resolve_public("host.example.com")
+
+
+async def test_resolve_public_shares_the_host_cache(dns, frozen_clock, monkeypatch):
+    lookups, lookup = [], guard.resolve
+
+    async def counted(host: str) -> list[str]:
+        lookups.append(host)
+        return await lookup(host)
+
+    monkeypatch.setattr(guard, "resolve", counted)
+    dns["cached.example.com"] = [PUBLIC_IP]
+    await fetch.assert_public("http://cached.example.com/")
+    assert await guard.resolve_public("cached.example.com") == PUBLIC_IP
+    assert len(lookups) == 1
+    frozen_clock.advance(seconds=61)
+    await guard.resolve_public("cached.example.com")
+    assert len(lookups) == 2
+
+
+async def test_curl_connects_to_the_address_that_the_guard_checked(dns, target, monkeypatch):
+    # curl resolves *.localhost to 127.0.0.1 by itself, like a second DNS answer that rebinds.
+    # The guard takes 127.0.0.2 as public. Nothing listens there.
+    monkeypatch.setattr(guard, "is_global", lambda addresses: addresses == ["127.0.0.2"])
+    dns["rebind.localhost"] = ["127.0.0.2"]
+    port = target.url.rsplit(":", 1)[1]
+    with pytest.raises(fetch.FetchError):
+        await fetch.fetch_http(f"http://rebind.localhost:{port}/html", {}, 5)
+    assert target.requests == []
+
+
+def test_curl_gets_every_checked_address():
+    pin = fetch._pin("http://h.example.com:8080/", [PUBLIC_IP, "2001:4860::8888"])
+    assert pin == {CurlOpt.RESOLVE: [f"h.example.com:8080:{PUBLIC_IP},[2001:4860::8888]"]}
 
 
 async def test_the_guard_cache_holds_at_most_the_cap(dns, frozen_clock):

@@ -1,22 +1,10 @@
 import stat
-import subprocess
-import sys
-import time
 
 import pytest
 from cryptography.fernet import Fernet
+from fixtures.race import race
 
 from pyscrap import keyfile
-
-RACE = """
-import sys
-from pathlib import Path
-from pyscrap import keyfile
-go = Path(sys.argv[1])
-while not go.exists():  # spin, so that the processes start together
-    pass
-print(keyfile.load_secret_key(Path(sys.argv[2])).hex())
-"""
 
 
 def mode(path):
@@ -51,12 +39,9 @@ def test_the_two_derived_keys_differ(tmp_path):
 
 
 def test_two_processes_read_the_same_key(tmp_path):
-    go = tmp_path / "go"
-    args = [sys.executable, "-c", RACE, str(go), str(tmp_path / "data")]
-    procs = [subprocess.Popen(args, stdout=subprocess.PIPE, text=True) for _ in range(8)]
-    time.sleep(0.5)
-    go.touch()
-    keys = {proc.communicate(timeout=30)[0] for proc in procs}
-    assert all(proc.returncode == 0 for proc in procs)
-    assert len(keys) == 1
-    assert [p.name for p in (tmp_path / "data" / ".secrets").iterdir()] == ["secret_key"]
+    data = tmp_path / "data"
+    code = f"from pyscrap import keyfile\nprint(keyfile.load_secret_key(Path({str(data)!r})).hex())"
+    results = race(tmp_path, code, count=8)
+    assert {(status, err) for status, _, err in results} == {(0, "")}
+    assert len({out for _, out, _ in results}) == 1
+    assert [p.name for p in (data / ".secrets").iterdir()] == ["secret_key"]

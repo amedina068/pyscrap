@@ -105,6 +105,17 @@ async def within(deadline: float, kind: str, step, *args, **kwargs):
     return task.result()
 
 
+async def ready(deadline: float, kind: str, get_browser):
+    """Wait for the shared browser until `deadline`. A late cold launch goes on for the next request."""
+    timeout = ms_left(deadline, kind) / 1000
+    task = asyncio.ensure_future(get_browser())
+    done, _ = await asyncio.wait([task], timeout=timeout)
+    if not done:
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        raise FetchError("the request deadline passed", kind)
+    return task.result()
+
+
 @dataclass
 class Result:
     status: int
@@ -147,6 +158,7 @@ async def fetch_http(
     global _http_slots
     _http_slots = _http_slots or asyncio.Semaphore(settings().http_concurrency)
 
+    deadline = time.monotonic() + timeout  # One deadline for all the redirects.
     async with _http_slots, AsyncSession(impersonate=impersonate, cookies=cookies) as session:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
@@ -156,7 +168,7 @@ async def fetch_http(
                 response = await session.get(
                     current,
                     headers=headers,
-                    timeout=timeout,
+                    timeout=ms_left(deadline) / 1000,
                     allow_redirects=False,
                     proxy=proxy.url if proxy else None,
                 )
@@ -231,6 +243,8 @@ async def _get_browser() -> Browser:
 
 async def close_browser() -> None:
     global _playwright, _browser, _egress
+    async with _browser_lock:
+        pass  # A launch that still runs ends first, so its browser is closed below.
     if _egress is not None:  # First, so an error in the browser close cannot leak it.
         await _egress.close()
     if _browser is not None:
@@ -254,7 +268,7 @@ async def fetch_browser(
     await check_target(url, proxy)
 
     async with _browser_slots:
-        browser = await _get_browser()
+        browser = await ready(deadline, TIMEOUT, _get_browser)
         options = {**CONTEXT, "extra_http_headers": headers or None}
         if proxy:
             options["proxy"] = proxy.playwright()

@@ -1,6 +1,5 @@
 """Shared fixtures. Only the slices S1a and S4 edit this file."""
 
-import asyncio
 import json
 import os
 import socket
@@ -34,16 +33,8 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("PYSCRAP_API_KEYS", json.dumps([TEST_KEY]))
     settings.cache_clear()
 
-    fetch._host_ok.clear()
-    fetch._host_locks.clear()
-    fetch._host_last.clear()
-    fetch._http_slots = fetch._browser_slots = None
-    fetch._browser_lock = asyncio.Lock()
-    cloudflare._clearances.clear()
-    cloudflare._stealth_until.clear()
-    cloudflare._solve_locks.clear()
-    cloudflare._slots = None
-    cloudflare._browser_lock = asyncio.Lock()
+    fetch.reset_state()
+    cloudflare.reset_state()
     yield
     settings.cache_clear()
 

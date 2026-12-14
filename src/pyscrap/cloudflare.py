@@ -240,3 +240,13 @@ async def _http_with_clearance(
         return await fetch_http(url, headers, timeout)
     merged = {**headers, "User-Agent": clearance.user_agent}
     return await fetch_http(url, merged, timeout, cookies=clearance.cookies, impersonate="firefox")
+
+
+def reset_state() -> None:
+    """Forget the clearances, the stealth hosts, the locks, and the slots. Tests call it."""
+    global _slots, _browser_lock
+    _clearances.clear()
+    _stealth_until.clear()
+    _solve_locks.clear()
+    _slots = None
+    _browser_lock = asyncio.Lock()

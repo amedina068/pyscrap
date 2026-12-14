@@ -1,0 +1,23 @@
+{
+  "note": "The parameter sets of one private caller. Each target is a path on the fixture server. A shape with synthetic true is not a recorded call. It adds the supported params that no caller sends.",
+  "shapes": [
+    {"name": "list-plain", "params": {"api_key": "{api_key}", "url": "{target}/html?PageSize=100&SortOrder=New", "render_js": "false", "premium_proxy": "true",
+      "extract_rules": {"items": {"type": "list", "selector": "ul li", "output": {"href": {"selector": "a", "output": "@href"}, "title": "a", "tag": ".tag-missing", "price": ".price-missing"}}}}},
+    {"name": "list-js-wait-for", "params": {"api_key": "{api_key}", "url": "{target}/html", "render_js": "true", "wait_for": "#js",
+      "extract_rules": {"links": {"selector": "ul li", "type": "list", "output": {"href": "a@href"}}}}},
+    {"name": "detail-js-wait-for", "params": {"api_key": "{api_key}", "url": "{target}/html", "render_js": "true", "wait_for": "h1",
+      "extract_rules": {"title": "h1"}}},
+    {"name": "list-plain-href", "params": {"api_key": "{api_key}", "url": "{target}/html", "render_js": "false", "premium_proxy": "true",
+      "extract_rules": {"items": {"selector": "ul li a", "type": "list", "output": "@href"}}}},
+    {"name": "detail-js", "params": {"api_key": "{api_key}", "url": "{target}/html?id=1000", "render_js": "true",
+      "extract_rules": {"title": "h1", "name": "p.intro"}}},
+    {"name": "json-forward-headers", "params": {"api_key": "{api_key}", "url": "{target}/html?per_page=1", "render_js": "false", "forward_headers": "true"},
+      "headers": {"Spb-User-Agent": "compat-client/1.0", "Spb-Accept": "application/json"}},
+    {"name": "list-plain-filter", "params": {"api_key": "{api_key}", "url": "{target}/html", "render_js": "false",
+      "extract_rules": {"links": {"selector": "ul a[href*=\"/p/\"]", "type": "list", "output": "@href"}}}},
+    {"name": "list-js-filter", "params": {"api_key": "{api_key}", "url": "{target}/html?page=2", "render_js": "true",
+      "extract_rules": {"links": {"selector": "ul a[href*=\"/p/\"]", "type": "list", "output": "@href"}}}},
+    {"name": "detail-js-wait", "synthetic": true, "params": {"api_key": "{api_key}", "url": "{target}/html", "render_js": "true", "wait": "1000", "block_resources": "false", "timeout": "30000",
+      "extract_rules": {"late": "#late"}}}
+  ]
+}

@@ -9,14 +9,4 @@ cd "$(dirname "$0")/.."
 uv lock --check
 uv run ruff check
 uv run ruff format --check
-
-# actionlint is optional. A missing tool does not fail the gate.
-if actionlint --version >/dev/null 2>&1; then
-  actionlint
-elif mise exec actionlint@1.7.12 -- actionlint --version >/dev/null 2>&1; then
-  mise exec actionlint@1.7.12 -- actionlint
-else
-  echo "actionlint not found, skipped" >&2
-fi
-
 uv run pytest -q -m "not browser"

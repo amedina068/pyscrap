@@ -31,9 +31,9 @@ class FetchError(Exception):
         self.kind = kind
 
 
-def wrap_error(exc: Exception) -> FetchError:
-    """Make a FetchError from a curl_cffi or Playwright error."""
-    kind = "timeout" if isinstance(exc, CurlTimeout | PlaywrightTimeout) else "fetch"
+def wrap_error(exc: Exception, timeout_kind: str = "timeout") -> FetchError:
+    """Make a FetchError from a curl_cffi or Playwright error. A timeout gets `timeout_kind`."""
+    kind = timeout_kind if isinstance(exc, CurlTimeout | PlaywrightTimeout) else "fetch"
     return FetchError(f"{type(exc).__name__}: {exc}", kind)
 
 
@@ -226,14 +226,8 @@ async def fetch_browser(
             await context.route_web_socket("**/*", guard_web_socket)
             page = await context.new_page()
             try:
-                page.set_default_timeout(ms_left(deadline))
-                response = await page.goto(url, wait_until="load")
-                if wait_for:
-                    await page.wait_for_selector(
-                        wait_for, state="attached", timeout=ms_left(deadline)
-                    )
-                if wait_ms:
-                    await page.wait_for_timeout(min(wait_ms, ms_left(deadline)))
+                response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
+                await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _settled_content(page)
             except FetchError:
                 raise
@@ -249,6 +243,15 @@ async def fetch_browser(
             )
         finally:
             await context.close()
+
+
+async def page_steps(page, deadline: float, wait_for: str | None, wait_ms: int) -> None:
+    """Run the wait steps after the page loads. Each step ends at `deadline`."""
+    page.set_default_timeout(ms_left(deadline))
+    if wait_for:
+        await page.wait_for_selector(wait_for, state="attached", timeout=ms_left(deadline))
+    if wait_ms:
+        await page.wait_for_timeout(min(wait_ms, ms_left(deadline)))
 
 
 async def _guard_route(route: Route, block_resources: bool) -> None:

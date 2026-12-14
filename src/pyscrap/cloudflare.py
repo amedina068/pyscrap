@@ -32,6 +32,7 @@ from .fetch import (
     assert_public,
     fetch_http,
     ms_left,
+    page_steps,
     wrap_error,
 )
 
@@ -144,25 +145,24 @@ async def browse(
             # The challenge loads its own scripts and styles, so resources
             # are blocked only after the challenge is gone.
             await context.route("**/*", lambda route: _guard_route(route, False))
+            cleared = False
             try:
-                page.set_default_timeout(ms_left(deadline, "challenge"))
-                response = await page.goto(url, wait_until="domcontentloaded")
+                response = await page.goto(
+                    url, wait_until="domcontentloaded", timeout=ms_left(deadline, "challenge")
+                )
                 await _wait_past_challenge(page, deadline)
+                cleared = True
                 if block_resources:
                     await context.unroute("**/*")
                     await context.route("**/*", lambda route: _guard_route(route, True))
-                if wait_for:
-                    await page.wait_for_selector(
-                        wait_for, state="attached", timeout=ms_left(deadline)
-                    )
-                if wait_ms:
-                    await page.wait_for_timeout(min(wait_ms, ms_left(deadline)))
+                await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _content(page)
                 user_agent = await _evaluate(page, "navigator.userAgent")
             except FetchError:
                 raise
             except Exception as exc:
-                raise wrap_error(exc) from exc
+                # Until the challenge is gone, a timeout means the challenge did not finish.
+                raise wrap_error(exc, "timeout" if cleared else "challenge") from exc
 
             await _keep_cookies(context, url, user_agent)
             # After a challenge, `response` is the challenge page. The page

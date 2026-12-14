@@ -3,21 +3,24 @@
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from conftest import TEST_KEY
 from fastapi.testclient import TestClient
 from fixtures.target import CHALLENGE
 
+from pyscrap import cloudflare, fetch
 from pyscrap.app import create_app
 
 
 class SlowChallenge(BaseHTTPRequestHandler):
-    """Wait 2 s, then send a challenge. Other paths answer 404 at once."""
+    """Wait `s` seconds, then send a challenge. Other paths answer 404 at once."""
 
     def do_GET(self) -> None:
-        if self.path == "/":
-            time.sleep(2)
+        parts = urlsplit(self.path)
+        if parts.path == "/":
+            time.sleep(float(parse_qs(parts.query)["s"][0]))
             self.send_response(403)
             body = CHALLENGE
         else:
@@ -44,10 +47,23 @@ def slow_challenge():
 
 @pytest.mark.browser
 def test_a_challenge_fallback_ends_at_the_request_deadline(slow_challenge):
-    params = {"api_key": TEST_KEY, "url": slow_challenge, "timeout": "3000"}
+    params = {"api_key": TEST_KEY, "url": slow_challenge + "?s=1.5", "timeout": "3000"}
     with TestClient(create_app()) as client:
+        # Launch both browsers first, so a cold launch does not count.
+        client.portal.call(fetch._get_browser)
+        client.portal.call(cloudflare._get_browser)
         started = time.monotonic()
         response = client.get("/api/v1/", params=params)
         took = time.monotonic() - started
     assert response.status_code == 500
     assert took <= 5, f"the request took {took:.1f} s"
+
+
+@pytest.mark.browser
+def test_a_slow_page_in_camoufox_is_a_challenge_that_did_not_finish(slow_challenge):
+    cloudflare.mark_stealth_host("127.0.0.1")
+    params = {"api_key": TEST_KEY, "url": slow_challenge + "?s=10", "timeout": "5000"}
+    with TestClient(create_app()) as client:
+        client.portal.call(cloudflare._get_browser)
+        response = client.get("/api/v1/", params=params)
+    assert response.json() == {"message": "The Cloudflare challenge did not finish"}

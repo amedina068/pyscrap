@@ -35,7 +35,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-def _authorized(request: Request, key: str | None) -> bool:
+def _authorized(request: Request) -> bool:
+    # The official client sends the key as a Bearer token. The api_key param wins.
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    key = request.query_params.get("api_key") or (token if scheme.lower() == "bearer" else "")
     keys = (request.app.state.settings or config.settings()).api_keys
     return bool(key) and any(hmac.compare_digest(key, k) for k in keys)
 
@@ -49,7 +52,7 @@ async def health() -> dict[str, str]:
 @router.get("/api/v1/")
 async def scrape(request: Request) -> Response:
     params = request.query_params
-    if not _authorized(request, params.get("api_key")):
+    if not _authorized(request):
         return error_response(401, "Invalid api_key")
 
     try:

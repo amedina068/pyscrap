@@ -144,8 +144,8 @@ async def browse(
     async with _slots:
         ms_left(deadline, CHALLENGE)
         browser = await _get_browser()
-        step = browser.new_page(extra_http_headers=headers or None)
-        page = await within(deadline, CHALLENGE, step)
+        extra = {"extra_http_headers": headers or None}
+        page = await within(deadline, CHALLENGE, browser.new_page, **extra)
         context = page.context
         try:
             # The challenge loads its own scripts and styles, so resources
@@ -187,7 +187,7 @@ async def browse(
 
 
 async def _wait_past_challenge(page, deadline: float) -> None:
-    # Check the title at least one time, also when the deadline has passed.
+    # Check the title at least one time, also when the budget is spent.
     while True:
         title = await _evaluate(page, "document.title") or ""
         if not any(marker in title for marker in MARKERS):

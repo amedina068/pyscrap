@@ -40,3 +40,8 @@ def test_a_slow_page_in_camoufox_is_a_challenge_that_did_not_finish(slow_challen
         client.portal.call(cloudflare._get_browser)
         response = client.get("/api/v1/", params=params)
     assert response.json() == {"message": "The Cloudflare challenge did not finish"}
+
+
+async def test_within_starts_no_step_after_the_deadline():
+    with pytest.raises(fetch.FetchError):
+        await fetch.within(time.monotonic() - 1, fetch.TIMEOUT, pytest.fail)

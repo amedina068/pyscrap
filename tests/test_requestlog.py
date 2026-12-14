@@ -1,9 +1,13 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 
 from pyscrap import db, keys, requestlog
 from pyscrap.app import create_app
 from pyscrap.config import settings
+from pyscrap.params import parse_scrape_params
+from pyscrap.scrape import run_scrape
 
 
 def row(**changes) -> dict:
@@ -75,3 +79,44 @@ def test_the_lifespan_drains_the_queue_before_the_database_closes():
     conn = db.connect(settings().data_dir / "pyscrap.db")
     assert conn.execute("SELECT COUNT(*) FROM request_log").fetchone()[0] == 50
     conn.close()
+
+
+def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch):
+    conn = db.connect(database.path)
+    key = keys.create(conn, "crawler")
+
+    def get(api_key, url):
+        params = {"api_key": api_key, "url": url, "render_js": "false"}
+        app_client.get("/api/v1/", params=params)
+
+    get("wrong", f"{target.url}/html")  # 401: no row
+    get("test-key", "")  # 400 before run_scrape: no row
+    get("test-key", f"{target.url}/status/404")
+    get(key["key"], f"{target.url}/html")
+    get("test-key", "http://127.0.0.1:1/")
+    monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "false")
+    settings.cache_clear()
+    get("test-key", f"{target.url}/html")  # 400 inside run_scrape
+    app_client.portal.call(requestlog.drain)
+    columns = "key_id, key_label, status, kind, transport, bytes > 0"
+    rows = conn.execute(f"SELECT {columns} FROM request_log ORDER BY id").fetchall()
+    conn.close()
+    assert rows == [
+        (None, "env:1", 404, "target_error", "http", True),
+        (key["id"], "crawler", 200, "ok", "http", True),
+        (None, "env:1", 500, "target_error", "http", False),
+        (None, "env:1", 400, "blocked", "http", False),
+    ]
+
+
+async def test_a_cancelled_scrape_writes_one_row(writer, target):
+    p = parse_scrape_params({"url": f"{target.url}/hold", "render_js": "false"})
+    task = asyncio.create_task(run_scrape(p, {}, "env:1"))
+    while not target.requests:
+        await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    target.hold.set()
+    await requestlog.drain()
+    assert await logged(writer, "status, error") == [(499, "The request was cancelled")]

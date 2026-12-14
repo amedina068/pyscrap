@@ -14,8 +14,11 @@ API_PREFIXES = ("/api/", "/admin/api/")
 INDEX_HEADERS = {
     "Cache-Control": "no-cache",
     "X-Frame-Options": "DENY",
-    "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+    "Content-Security-Policy": (
+        "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+    ),
     "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
 }
 
 
@@ -24,6 +27,7 @@ class _Assets(StaticFiles):
 
     async def get_response(self, path: str, scope: Scope):
         response = await super().get_response(path, scope)
+        response.headers["X-Content-Type-Options"] = "nosniff"
         if response.status_code in (200, 304):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response

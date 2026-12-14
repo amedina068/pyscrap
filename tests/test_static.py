@@ -7,7 +7,7 @@ from pyscrap import static_files
 from pyscrap.app import create_app
 
 INDEX = "<!doctype html><title>pyscrap</title>"
-CSP = "default-src 'self'; frame-ancestors 'none'"
+CSP = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 
 @pytest.fixture
@@ -36,6 +36,7 @@ def test_app_paths_get_index_html_with_the_shell_headers(client, path):
     assert response.headers["x-frame-options"] == "DENY"
     assert response.headers["content-security-policy"] == CSP
     assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["x-content-type-options"] == "nosniff"
 
 
 def test_setup_page_keeps_no_store(client):
@@ -48,6 +49,7 @@ def test_assets_are_immutable(client):
     response = client.get("/assets/index-abc.js")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+    assert response.headers["x-content-type-options"] == "nosniff"
 
 
 def test_a_missing_asset_is_404_and_not_cached(client):

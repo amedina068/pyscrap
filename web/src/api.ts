@@ -1,4 +1,9 @@
+import { QueryClient } from '@tanstack/react-query'
 import { navigate } from './useRoute'
+
+// The one query client. No automatic retry: a 401 must not repeat, and the boot page
+// has a Retry button.
+export const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
 /** The one error shape of the admin API. Status 0 means that the server did not answer. */
 export class ApiError extends Error {
@@ -26,6 +31,7 @@ export async function request<T = void>(
     throw new ApiError(0, 'Cannot reach the server.')
   }
   if (response.status === 401 && redirect && location.pathname !== '/login') {
+    queryClient.clear() // No data of the ended session stays readable, for example after Back.
     navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, true)
   }
   if (!response.ok) {

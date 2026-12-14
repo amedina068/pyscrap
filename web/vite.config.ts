@@ -17,5 +17,5 @@ export default defineConfig({
   },
   server: { proxy: { '/admin/api': api, '/api': api, '/health': api } },
   // globals lets Testing Library unmount the components after each test.
-  test: { environment: 'jsdom', globals: true },
+  test: { environment: 'jsdom', globals: true, setupFiles: ['src/setupTests.ts'] },
 })

@@ -7,7 +7,7 @@ import { LogPage } from './pages/LogPage'
 import { PlaygroundPage } from './pages/PlaygroundPage'
 import { ProxiesPage } from './pages/ProxiesPage'
 import { SetupPage } from './pages/SetupPage'
-import { navigate, useRoute } from './useRoute'
+import { focusHeading, navigate, useRoute } from './useRoute'
 
 // The route table of the shell. Each page has its own file.
 const pages = [
@@ -56,12 +56,7 @@ function Shell({ path }: { path: string }) {
   const client = useQueryClient()
   const [error, setError] = useState('')
   const page = pages.find((page) => page.path === path)
-  useEffect(() => {
-    // Move the focus to the new page heading, so that a screen reader reads the new page.
-    const heading = document.querySelector<HTMLElement>('main h1')
-    heading?.setAttribute('tabindex', '-1')
-    heading?.focus()
-  }, [path])
+  useEffect(focusHeading, [path])
   // Clear the cache, so that no data of the session stays readable after logout.
   const logOut = () =>
     logout().then(() => {

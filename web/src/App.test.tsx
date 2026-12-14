@@ -28,7 +28,8 @@ test('the shell marks the current page and follows the nav links', async () => {
 })
 
 test('a visitor without a session goes to the login page', async () => {
-  answers(READY, [401, { message: 'Log in first.', field: '' }])
+  // The 401 clears the cache, so setup-status loads again.
+  answers(READY, [401, { message: 'Log in first.', field: '' }], READY)
   renderWithClient(<App />)
   expect(await screen.findByRole('heading', { name: 'Log in to pyscrap' })).toBeTruthy()
   expect(location.pathname + location.search).toBe('/login?next=%2Fkeys')

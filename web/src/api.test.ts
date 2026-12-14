@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from 'vitest'
-import { ApiError, login, request } from './api'
+import { ApiError, login, queryClient, request } from './api'
 import { answers } from './testing'
 import { safeNext } from './useRoute'
 
@@ -8,7 +8,9 @@ beforeEach(() => history.replaceState(null, '', '/keys?page=2'))
 test('a private 401 goes to the login page with the path as next', async () => {
   const fetch = answers(...Array(2).fill([401, { message: 'Log in first.', field: '' }]))
   const length = history.length
+  queryClient.setQueryData(['keys'], ['cached key'])
   await expect(request('/keys')).rejects.toEqual(new ApiError(401, 'Log in first.'))
+  expect(queryClient.getQueryData(['keys'])).toBeUndefined()
   expect(location.pathname + location.search).toBe('/login?next=%2Fkeys%3Fpage%3D2')
   expect(history.length).toBe(length)
   // A second 401 on the login page keeps its next path.

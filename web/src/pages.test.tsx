@@ -14,6 +14,7 @@ test('setup removes the token, blocks a short password, and goes to Keys', async
   const fetch = answers([204])
   renderWithClient(<SetupPage />)
   expect(location.search).toBe('')
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Set up pyscrap' }))
   submit('Owner password', 'a'.repeat(11), 'Save password')
   expect(screen.getByRole('alert').textContent).toMatch('too short')
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -42,6 +43,7 @@ test.each([
   history.replaceState(null, '', '/login')
   answers([status, { message, field: 'password' }])
   renderWithClient(<LoginPage />)
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Log in to pyscrap' }))
   submit('Password', 'x', 'Log in')
   expect((await screen.findByRole('alert')).textContent).toBe(message)
   expect(location.pathname).toBe('/login')
@@ -53,7 +55,9 @@ test.each([
 ])('login with next=%s goes to %s', async (next, path) => {
   history.replaceState(null, '', `/login?next=${next}`)
   answers([204])
-  renderWithClient(<LoginPage />)
+  const { client } = renderWithClient(<LoginPage />)
   submit('Password', 'a'.repeat(12), 'Log in')
   await waitFor(() => expect(location.pathname).toBe(path))
+  // The shell then shows at once, and no old 401 of the session probe shows.
+  expect(client.getQueryData(['session'])).toBe(true)
 })

@@ -1,13 +1,19 @@
-import { useMutation } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
 import { login, type ApiError } from '../api'
-import { navigate, safeNext } from '../useRoute'
+import { focusHeading, navigate, safeNext } from '../useRoute'
 
 export function LoginPage() {
   const [password, setPassword] = useState('')
+  const client = useQueryClient()
+  useEffect(focusHeading, [])
   const enter = useMutation<void, ApiError>({
     mutationFn: () => login(password),
-    onSuccess: () => navigate(safeNext(new URLSearchParams(location.search).get('next')), true),
+    onSuccess: () => {
+      // The session is known now, so an old 401 of the probe does not show.
+      client.setQueryData(['session'], true)
+      navigate(safeNext(new URLSearchParams(location.search).get('next')), true)
+    },
   })
   return (
     <main>

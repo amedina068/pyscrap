@@ -26,3 +26,10 @@ export function safeNext(next: string | null): string {
   const same = next?.startsWith('/') && url?.origin === location.origin
   return same && !path.startsWith('//') ? path : '/keys'
 }
+
+/** Move the focus to the page heading, so that a screen reader reads the new page. */
+export function focusHeading() {
+  const heading = document.querySelector<HTMLElement>('main h1')
+  heading?.setAttribute('tabindex', '-1')
+  heading?.focus()
+}

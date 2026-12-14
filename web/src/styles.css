@@ -17,26 +17,32 @@ nav {
   align-items: center;
 }
 
-/* A visible focus ring for keyboard users, in light and dark mode. */
+/* The focus ring has a contrast of 6.2:1 on white and 8.9:1 on the dark canvas. */
 :focus-visible {
-  outline: 3px solid Highlight;
+  outline: 3px solid #1a56db;
   outline-offset: 2px;
 }
 
-.backdrop {
-  position: fixed;
-  inset: 0;
-  display: grid;
-  place-items: center;
+@media (prefers-color-scheme: dark) {
+  :focus-visible {
+    outline-color: #8ab4f8;
+  }
+}
+
+dialog {
+  max-width: min(32rem, calc(100% - 2rem));
+  padding: 1.5rem;
+  border: none;
+  border-radius: 0.5rem;
+}
+
+dialog::backdrop {
   background: rgb(0 0 0 / 0.5);
 }
 
-[role='dialog'] {
-  max-width: min(32rem, calc(100% - 2rem));
-  padding: 1.5rem;
-  border-radius: 0.5rem;
-  background: Canvas;
-  color: CanvasText;
+/* The page behind an open dialog does not scroll. */
+body:has(dialog[open]) {
+  overflow: hidden;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type FormEvent } from 'react'
 import { setup, type ApiError } from '../api'
-import { navigate } from '../useRoute'
+import { focusHeading, navigate } from '../useRoute'
 
 const INVALID_LINK =
   'This setup link is not valid or was already used. ' +
@@ -11,6 +11,7 @@ export function SetupPage() {
   // Read the token one time. Then remove it from the address bar and the history.
   const [token] = useState(() => new URLSearchParams(location.search).get('token') ?? '')
   useEffect(() => history.replaceState(null, '', '/setup'), [])
+  useEffect(focusHeading, [])
   const [password, setPassword] = useState('')
   const [shown, setShown] = useState(false)
   const [tooShort, setTooShort] = useState(false)

@@ -7,6 +7,7 @@ import pytest
 
 from pyscrap import app as app_module
 from pyscrap import db, keys
+from pyscrap.config import settings
 
 INVALID = {"message": "Invalid api_key"}
 
@@ -94,3 +95,27 @@ async def test_an_exception_or_a_cancel_releases_the_slot(conn, database, monkey
         with pytest.raises(BaseException):  # noqa: B017
             await client.get("/api/v1/", params={"api_key": key["key"], "url": "http://a.test/"})
     assert app.state.in_flight[key["id"]] == 0
+
+
+@pytest.mark.parametrize(
+    "path, params, status, added",
+    [
+        ("/html", {}, 200, 1),
+        ("/status/404", {}, 404, 1),
+        ("/binary", {"extract_rules": '{"t": "h1"}'}, 400, 1),
+        ("/slow?s=2", {"timeout": "1000"}, 500, 0),
+        ("/html", {"screenshot": "true"}, 400, 0),
+        ("/private", {}, 400, 0),
+        ("closed", {}, 500, 0),
+    ],
+)
+def test_usage_counts_only_a_target_answer(
+    app_client, conn, target, monkeypatch, path, params, status, added
+):
+    if path == "/private":
+        monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "false")
+        settings.cache_clear()
+    url = "http://127.0.0.1:1/" if path == "closed" else f"{target.url}{path}"
+    response = scrape(app_client, keys.create(conn, "a")["key"], url, **params)
+    assert response.status_code == status
+    assert conn.execute("SELECT COALESCE(SUM(count), 0) FROM key_usage").fetchone()[0] == added

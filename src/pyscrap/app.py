@@ -114,11 +114,16 @@ async def scrape(request: Request) -> Response:
         if key.max_concurrency is not None and in_flight[key.id] >= key.max_concurrency:
             return error_response(429, "Too many concurrent requests")
         in_flight[key.id] += 1
+    outcome = None
     try:
-        return await run_scrape(p, headers)
+        outcome = await run_scrape(p, headers)
+        return outcome.response
     finally:
         if key is not None:
             in_flight[key.id] -= 1
+            # PLAN 12.2: only a target answer counts. The write is awaited, not queued.
+            if outcome is not None and outcome.answered:
+                await db.add_usage(request.app.state.db, key.id)
 
 
 # uvicorn serves this app: `pyscrap.app:app`.

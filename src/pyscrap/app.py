@@ -16,7 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 
-from . import cloudflare, db, fetch, keyfile, keys, requestlog
+from . import cloudflare, db, fetch, keyfile, keys, requestlog, static_files
 from .admin import auth, routers
 from .config import Settings
 from .params import ParamError, parse_scrape_params
@@ -93,6 +93,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers.update(ADMIN_HEADERS)
         return response
 
+    # After all the routers, because the app fallback serves the paths that no route matches.
+    static_files.mount(app)
     return app
 
 

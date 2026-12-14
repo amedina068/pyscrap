@@ -18,7 +18,8 @@ async def test_run_scrape_reads_the_target(target):
 def test_create_app_uses_its_settings_and_hides_the_docs():
     with TestClient(create_app(Settings(api_keys=["k"], _env_file=None))) as client:
         for path in ("/docs", "/redoc", "/openapi.json"):
-            assert client.get(path).status_code == 404
+            # With a web build, the app fallback answers /docs with index.html.
+            assert "openapi" not in client.get(path).text
         response = client.get("/api/v1/", params={"api_key": "k"})
     assert response.json() == {"message": "The url parameter is required"}
 

@@ -17,7 +17,7 @@ CREATE TABLE api_keys (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
   prefix TEXT NOT NULL,
-  hash TEXT NOT NULL,
+  hash TEXT NOT NULL UNIQUE,
   monthly_quota INTEGER,
   max_concurrency INTEGER,
   created_at TEXT NOT NULL,

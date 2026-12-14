@@ -69,7 +69,7 @@ async def run_scrape(
             if database is not None:
                 proxy = await proxies.pick(database, p.premium_proxy, p.country_code)
         except proxies.PoolError as exc:
-            outcome = _failed(exc.status, str(exc), proxies.PROXY_ERROR, transport)
+            outcome = _failed(exc.status, str(exc), fetch.PROXY_ERROR, transport)
             return outcome
         transport = _transport(p, host, proxy)
         outcome = replace(outcome, transport=transport)

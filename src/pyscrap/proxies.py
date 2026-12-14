@@ -19,8 +19,6 @@ MAX_URL = 2048
 # fetch.Proxy.hide replaces each copy of the password text, so a short password breaks logs.
 MIN_PASSWORD = 8
 UNREADABLE = "Cannot decrypt this proxy. Add it again."
-# The request_log kind of a scrape that the pool cannot serve (PLAN 12.3).
-PROXY_ERROR = "proxy_error"
 
 # The round-robin turn of each (premium, country) pick.
 _turns: dict[tuple[bool, str], int] = {}

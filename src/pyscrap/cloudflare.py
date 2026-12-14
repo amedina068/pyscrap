@@ -97,10 +97,11 @@ def mark_stealth_host(host: str, proxy: fetch.Proxy | None = None) -> None:
 
 
 def drop_proxy(proxy_id: int) -> None:
-    """Forget the clearances and stealth marks of a proxy that was edited, disabled or deleted."""
+    """Forget the clearances, stealth marks and solve locks of a proxy that was edited, disabled or deleted."""
     _clearances[:] = [c for c in _clearances if c.proxy != str(proxy_id)]
-    for key in [k for k in _stealth_until if k[1] == str(proxy_id)]:
-        del _stealth_until[key]
+    for keyed in (_stealth_until, _solve_locks):
+        for key in [k for k in keyed if k[1] == str(proxy_id)]:
+            del keyed[key]
 
 
 # --- Camoufox -------------------------------------------------------------------
@@ -161,8 +162,13 @@ async def browse(
         browser = await _get_browser()
         extra = {"extra_http_headers": headers or None}
         if proxy:
-            extra["proxy"] = proxy.playwright()
-        page = await within(deadline, CHALLENGE, browser.new_page, **extra)
+            extra |= {"proxy": proxy.playwright(), "service_workers": "block"}
+        try:
+            page = await within(deadline, CHALLENGE, browser.new_page, **extra)
+        except FetchError:
+            raise
+        except Exception as exc:  # A proxy error text can hold the proxy password.
+            raise wrap_error(exc, CHALLENGE, proxy) from exc
         context = page.context
         try:
             # The challenge loads its own scripts and styles, so resources
@@ -292,7 +298,9 @@ async def _http_with_clearance(
         return await fetch_http(url, headers, timeout, proxy=proxy)
     merged = {**headers, "User-Agent": clearance.user_agent}
     cookies = clearance.cookies
-    return await fetch_http(url, merged, timeout, cookies, "firefox", proxy)
+    return await fetch_http(
+        url, merged, timeout, cookies=cookies, impersonate="firefox", proxy=proxy
+    )
 
 
 def reset_state() -> None:

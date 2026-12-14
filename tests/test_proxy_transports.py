@@ -79,20 +79,24 @@ async def test_an_unknown_host_is_forbidden_with_a_proxy(proxy, guarded):
     assert proxy.hits == 0
 
 
-async def test_the_proxy_password_is_not_in_the_error():
+@pytest.mark.parametrize("password, plain", [("pw-S3CRET", "pw-S3CRET"), ("p%40ss", "p@ss")])
+async def test_the_proxy_password_is_not_in_the_error(password, plain):
     # B-003: curl puts a URL with an unknown scheme in its error text.
-    bad = fetch.Proxy(1, "socks9://user:pw-S3CRET@127.0.0.1:1")
+    bad = fetch.Proxy(1, f"socks9://user:{password}@127.0.0.1:1")
     with pytest.raises(fetch.FetchError) as error:
         await fetch.fetch_http("http://site.example.com/", {}, 5, proxy=bad)
-    assert "pw-S3CRET" not in str(error.value)
+    for text in (str(error.value), repr(bad)):
+        assert password not in text and plain not in text
     assert "socks9://user:***@127.0.0.1:1" in str(error.value)
 
 
 @pytest.mark.browser
 @pytest.mark.parametrize("name", ["chromium", "camoufox"])
 async def test_a_browser_sends_the_request_through_the_proxy(proxy, target, guarded, name):
-    deadline = time.monotonic() + 20
     try:
+        # Launch first, so a cold launch under load does not use the deadline (T-083).
+        await (fetch if name == "chromium" else cloudflare)._get_browser()
+        deadline = time.monotonic() + 20
         if name == "chromium":
             args = (deadline, None, 0, False)
             result = await fetch.fetch_browser(
@@ -127,4 +131,6 @@ async def test_a_clearance_belongs_to_the_proxy_that_solved_it(proxy, target, mo
     assert solved == [two] and "Cookie" not in target.requests[0]["headers"]
     assert cloudflare.is_stealth_host(host, two) and not cloudflare.is_stealth_host(host)
     cloudflare.drop_proxy(1)
-    assert cloudflare.clearance_for(host, one) is None
+    cloudflare.drop_proxy(2)
+    assert cloudflare.clearance_for(host, one) is None and not cloudflare.is_stealth_host(host, two)
+    assert (host, "2") not in cloudflare._solve_locks

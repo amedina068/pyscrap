@@ -47,7 +47,7 @@ class Proxy:
     """A user proxy. `id` keys the Cloudflare clearances. `url` can hold a password."""
 
     id: int
-    url: str
+    url: str = field(repr=False)  # The repr is in logs and tracebacks, so it has no password.
 
     def hide(self, text: str) -> str:
         """Replace the proxy password in `text` with ***, so a proxy URL shows `user:***@host`."""
@@ -242,12 +242,17 @@ async def fetch_browser(
         options = {**CONTEXT, "extra_http_headers": headers or None}
         if proxy:
             options["proxy"] = proxy.playwright()
-        context = await within(deadline, TIMEOUT, browser.new_context, **options)
+        try:
+            context = await within(deadline, TIMEOUT, browser.new_context, **options)
+        except FetchError:
+            raise
+        except Exception as exc:  # A proxy error text can hold the proxy password.
+            raise wrap_error(exc, proxy=proxy) from exc
         try:
             await context.route("**/*", lambda r: _guard_route(r, block_resources, proxy))
             await context.route_web_socket("**/*", lambda ws: guard_web_socket(ws, proxy))
-            page = await within(deadline, TIMEOUT, context.new_page)
             try:
+                page = await within(deadline, TIMEOUT, context.new_page)
                 response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _settled_content(page)

@@ -14,6 +14,7 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import Response
 
 from . import cloudflare, config, db, fetch, keyfile, keys, requestlog
+from .admin import setup
 from .config import Settings
 from .params import ParamError, parse_scrape_params
 from .scrape import SANDBOX, error_response, run_scrape
@@ -54,6 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # The requests in flight for each database key. One process serves the API.
     app.state.in_flight = Counter()
     app.include_router(router)
+    app.include_router(setup.router)
 
     @app.middleware("http")
     async def sandbox_api(request: Request, call_next):

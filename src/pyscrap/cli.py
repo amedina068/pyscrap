@@ -19,7 +19,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import clock, db, keyfile, keys
+from . import clock, db, keyfile, keys, owner
 from .config import Settings, settings
 
 
@@ -54,6 +54,8 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("key:list", parents=[common], help="list the API keys")
     revoke = commands.add_parser("key:revoke", parents=[common], help="revoke an API key")
     revoke.add_argument("ref", help="the id or the prefix of the key")
+    commands.add_parser("setup-url", parents=[common], help="print a new setup URL")
+    commands.add_parser("install", parents=[common], help="prepare this install for an owner")
     return parser
 
 
@@ -105,6 +107,14 @@ class _ReadyServer(uvicorn.Server):
     async def startup(self, sockets=None) -> None:
         await super().startup(sockets)
         print(f"✓ pyscrap is ready ({time.monotonic() - self.started_at:.1f}s)", file=sys.stderr)
+        # The setup line is the last startup line. No other line prints the token.
+        database = db.Database(settings().db_path)
+        try:
+            url = await database.write(new_setup_url)
+        finally:
+            database.close()
+        if url:
+            print(owner.setup_line(url), file=sys.stderr)
 
 
 def boot_problem(config: Settings) -> dict[str, str] | None:
@@ -311,6 +321,35 @@ def key_revoke(args: argparse.Namespace) -> int:
     return emit(args.command, args.json, key, [], text=f"Revoked key {key['id']} ({key['name']}).")
 
 
+def new_setup_url(conn: sqlite3.Connection) -> str | None:
+    """Write a new setup token while no owner exists. Return its URL, or None."""
+    if owner.exists(conn):
+        return None
+    return owner.setup_url(settings(), owner.new_token(settings().data_dir))
+
+
+def setup_url(args: argparse.Namespace) -> int:
+    url, problem = in_db(new_setup_url)
+    if problem:
+        return emit(args.command, args.json, {}, [problem])
+    if url is None:
+        fix = "Run pyscrap owner:reset to remove the owner."
+        problem = error("owner_exists", "This instance already has an owner.", fix)
+        return emit(args.command, args.json, {}, [problem], 3)
+    return emit(args.command, args.json, {"setup_url": url}, [], text=url)
+
+
+def install(args: argparse.Namespace) -> int:
+    """Boot the data dir. Without an owner, print a new setup URL. Running it again is safe."""
+    url, problem = in_db(new_setup_url)
+    if problem:
+        return emit(args.command, args.json, {}, [problem])
+    if url is None:
+        return emit(args.command, args.json, {"status": "exists"}, [], text="An owner exists.")
+    data = {"status": "needs_setup", "setup_url": url}
+    return emit(args.command, args.json, data, [], text=owner.setup_line(url))
+
+
 COMMANDS = {
     "serve": serve,
     "status": status,
@@ -318,6 +357,8 @@ COMMANDS = {
     "key:create": key_create,
     "key:list": key_list,
     "key:revoke": key_revoke,
+    "setup-url": setup_url,
+    "install": install,
 }
 
 

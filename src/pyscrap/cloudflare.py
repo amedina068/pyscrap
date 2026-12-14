@@ -232,7 +232,9 @@ async def fetch_plain(url: str, host: str, headers: dict[str, str], timeout: flo
     return await _http_with_clearance(url, host, headers, timeout)
 
 
-async def _http_with_clearance(url: str, host: str, headers: dict[str, str], timeout: float) -> Result:
+async def _http_with_clearance(
+    url: str, host: str, headers: dict[str, str], timeout: float
+) -> Result:
     clearance = clearance_for(host)
     if clearance is None:
         return await fetch_http(url, headers, timeout)

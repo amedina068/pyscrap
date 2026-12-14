@@ -31,18 +31,29 @@ def test_at_sign_inside_brackets_is_part_of_selector():
 
 
 def test_list_and_missing_values():
-    out = extract(PAGE, {
-        "links": {"selector": ".card a", "type": "list", "output": "@href"},
-        "none_item": "h9",
-        "none_attr": "h9@href",
-        "none_list": {"selector": "h9", "type": "list"},
-    })
+    out = extract(
+        PAGE,
+        {
+            "links": {"selector": ".card a", "type": "list", "output": "@href"},
+            "none_item": "h9",
+            "none_attr": "h9@href",
+            "none_list": {"selector": "h9", "type": "list"},
+        },
+    )
     assert out == {"links": ["/p/1", "/p/2"], "none_item": None, "none_attr": None, "none_list": []}
 
 
 def test_nested_rules():
-    out = extract(PAGE, {"cards": {"selector": ".card", "type": "list", "output": {
-        "title": "a", "url": "a@href", "price": ".price"}}})
+    out = extract(
+        PAGE,
+        {
+            "cards": {
+                "selector": ".card",
+                "type": "list",
+                "output": {"title": "a", "url": "a@href", "price": ".price"},
+            }
+        },
+    )
     assert out["cards"] == [
         {"title": "One", "url": "/p/1", "price": "$10"},
         {"title": "Two", "url": "/p/2", "price": "$20"},
@@ -50,17 +61,32 @@ def test_nested_rules():
 
 
 def test_nested_rule_can_match_its_own_element():
-    out = extract(PAGE, {"links": {"selector": ".card a", "type": "list", "output": {
-        "anchor": "a", "href": "a@href"}}})
+    out = extract(
+        PAGE,
+        {
+            "links": {
+                "selector": ".card a",
+                "type": "list",
+                "output": {"anchor": "a", "href": "a@href"},
+            }
+        },
+    )
     assert out["links"][0] == {"anchor": "One", "href": "/p/1"}
 
 
 def test_text_skips_script_and_html_is_outer():
-    out = extract(PAGE, {
-        "desc": ".desc",
-        "ld": {"selector": 'script[type="application/ld+json"]', "type": "list", "output": "html"},
-        "ld_text": 'script[type="application/ld+json"]',
-    })
+    out = extract(
+        PAGE,
+        {
+            "desc": ".desc",
+            "ld": {
+                "selector": 'script[type="application/ld+json"]',
+                "type": "list",
+                "output": "html",
+            },
+            "ld_text": 'script[type="application/ld+json"]',
+        },
+    )
     assert out["desc"] == "Hello world"
     assert out["ld"][0].startswith("<script") and '"sku": "1"' in out["ld"][0]
     assert out["ld_text"] == ""
@@ -94,8 +120,16 @@ PRODUCT_GRID = """
 
 
 def test_product_grid_list_of_nested_items():
-    out = extract(PRODUCT_GRID, {"items": {"selector": "ul.productGrid li.product", "type": "list", "output": {
-        "url": "a@href", "title": ".card-title"}}})
+    out = extract(
+        PRODUCT_GRID,
+        {
+            "items": {
+                "selector": "ul.productGrid li.product",
+                "type": "list",
+                "output": {"url": "a@href", "title": ".card-title"},
+            }
+        },
+    )
     assert out["items"] == [
         {"url": "/p/1", "title": "Figure One"},
         {"url": "/p/2", "title": "Figure Two"},

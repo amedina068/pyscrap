@@ -53,3 +53,16 @@ async def test_usage_upsert_counts_each_utc_month(conn, frozen_clock, tmp_path):
     database.close()
     rows = conn.execute("SELECT month, count FROM key_usage ORDER BY month").fetchall()
     assert rows == [("2026-12", 2), ("2027-01", 1)]
+
+
+# PLAN 12.3: stdlib SQLite has no DELETE ... LIMIT, so the purge deletes by id.
+PURGE = (
+    "DELETE FROM request_log WHERE id IN (SELECT id FROM request_log"
+    " WHERE created_at < ? ORDER BY created_at LIMIT 5000)"
+)
+
+
+def test_purge_searches_the_created_index(conn):
+    found = plan(conn, PURGE, "2026-12-01T00:00:00Z")
+    assert "SEARCH request_log USING COVERING INDEX request_log_created" in found, found
+    assert "TEMP B-TREE" not in found

@@ -64,3 +64,6 @@ CREATE TABLE request_log (
   bytes INTEGER NOT NULL,
   error TEXT
 );
+
+-- The hourly purge: WHERE created_at < ? ORDER BY created_at LIMIT 5000.
+CREATE INDEX request_log_created ON request_log (created_at);

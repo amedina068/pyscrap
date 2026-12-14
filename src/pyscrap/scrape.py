@@ -50,11 +50,16 @@ async def run_scrape(
     The finally queues one log row on every exit, also on a cancel (PLAN 12.2).
     """
     started = time.monotonic()
-    # A cancel, or an error that escapes _scrape, keeps this outcome. 499: the client closed it.
-    transport = "chromium" if p.render_js else "http"
+    # Only a cancel keeps this outcome. 499 is the status for a request the client closed.
+    transport = _transport(p, urlsplit(p.url).hostname or "")
     outcome = _failed(499, "The request was cancelled", fetch.TARGET_ERROR, transport)
     try:
         outcome = await _scrape(p, headers)
+        return outcome
+    except Exception as exc:
+        log.exception("unexpected error js=%s transport=%s", p.render_js, transport)
+        message = f"pyscrap failed: {type(exc).__name__}: {exc}"
+        outcome = _failed(500, message, fetch.TARGET_ERROR, transport)
         return outcome
     finally:
         requestlog.put(
@@ -74,6 +79,12 @@ async def run_scrape(
         )
 
 
+def _transport(p: ScrapeParams, host: str) -> str:
+    if not p.render_js:
+        return "http"
+    return "camoufox" if cloudflare.is_stealth_host(host) else "chromium"
+
+
 async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
     host = urlsplit(p.url).hostname or ""
 
@@ -88,9 +99,7 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
         "wait_ms": p.wait_ms,
         "block_resources": p.block_resources,
     }
-    transport = "chromium" if p.render_js else "http"
-    if p.render_js and cloudflare.is_stealth_host(host):
-        transport = "camoufox"
+    transport = _transport(p, host)
     try:
         if transport == "http":
             result = await cloudflare.fetch_plain(p.url, host, headers, timeout)
@@ -113,10 +122,6 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
         if exc.kind == fetch.CHALLENGE:
             message = "The Cloudflare challenge did not finish"
         return _failed(500, message, exc.kind, transport)
-    except Exception as exc:
-        log.exception("unexpected error host=%s js=%s", host, p.render_js)
-        message = f"pyscrap failed: {type(exc).__name__}: {exc}"
-        return _failed(500, message, fetch.TARGET_ERROR, transport)
 
     log.info(
         "host=%s js=%s status=%s bytes=%s %.1fs",

@@ -20,13 +20,8 @@ BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
 
 
 # The outcome kinds (PLAN 12.3). FetchError.kind and request_log.kind use the same words.
-OK, TARGET_ERROR, TIMEOUT, CHALLENGE, BLOCKED = (
-    "ok",
-    "target_error",
-    "timeout",
-    "challenge",
-    "blocked",
-)
+OK, TARGET_ERROR, BLOCKED = "ok", "target_error", "blocked"
+TIMEOUT, CHALLENGE = "timeout", "challenge"
 
 
 class FetchError(Exception):

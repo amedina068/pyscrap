@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
-from pyscrap import db, keys, requestlog
+from pyscrap import db, keys, requestlog, scrape
 from pyscrap.app import create_app
 from pyscrap.config import settings
 from pyscrap.params import parse_scrape_params
@@ -129,3 +129,13 @@ async def test_the_row_hides_secrets(writer):
     hidden = "https://example.com/?api_key=***"
     error = f"at https://***@example.com/ and {hidden}"
     assert await logged(writer, "url, error") == [(hidden, error)]
+
+
+async def test_an_error_that_escapes_logs_500_not_499(writer, target, monkeypatch):
+    monkeypatch.setattr(scrape, "extract", lambda *args, **kwargs: 1 / 0)  # not a RuleError
+    params = {"url": f"{target.url}/html", "extract_rules": '{"t": "h1"}'}
+    p = parse_scrape_params({**params, "render_js": "false"})
+    outcome = await run_scrape(p, {}, "env:1")
+    await requestlog.drain()
+    assert outcome.response.status_code == 500
+    assert await logged(writer, "status, kind") == [(500, "target_error")]

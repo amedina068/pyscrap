@@ -6,6 +6,7 @@ import time
 import pytest
 from curl_cffi.requests import AsyncSession
 from fixtures.forward_proxy import ForwardProxy
+from fixtures.ws_sw.server import LISTENER_HOST, PAGE_HOST, PageServer
 
 from pyscrap import cloudflare, fetch, guard
 from pyscrap.config import settings
@@ -55,12 +56,12 @@ async def test_spike_a_browser_context_sends_its_requests_through_the_proxy(
 
 @pytest.fixture
 def guarded(monkeypatch):
-    """Turn the guard on. Only site.example.com resolves, to a public address."""
+    """Turn the guard on. Only site.example.com and the page hosts resolve, to a public address."""
     monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "false")
     settings.cache_clear()
 
     async def resolve(host: str) -> list[str]:
-        if host != "site.example.com":
+        if host not in ("site.example.com", PAGE_HOST, LISTENER_HOST):
             raise socket.gaierror(f"unknown host {host}")
         return ["93.184.216.34"]
 
@@ -134,3 +135,40 @@ async def test_a_clearance_belongs_to_the_proxy_that_solved_it(proxy, target, mo
     cloudflare.drop_proxy(2)
     assert cloudflare.clearance_for(host, one) is None and not cloudflare.is_stealth_host(host, two)
     assert (host, "2") not in cloudflare._solve_locks
+
+
+LOOPBACK = [("chromium", p) for p in ("/ws", "/sw", "/worker", "/worker?h=127.0.0.1")]
+LOOPBACK += [("chromium", "/worker?h=%5B::1%5D")] + [
+    ("camoufox", p) for p in ("/ws", "/sw", "/worker")
+]
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("name, path", LOOPBACK)
+async def test_a_proxied_page_cannot_reach_the_loopback_of_this_host(
+    proxy, guarded, monkeypatch, name, path
+):
+    # The user proxy replaces the egress filter (no chaining). The fixture proxy refuses
+    # the listener port, so a listener hit can only come from a connection that skips the proxy.
+    pages = PageServer()
+    port, connect = pages._listeners[0].getsockname()[1], socket.create_connection
+
+    def create_connection(address, *args, **kwargs):
+        if address[1] == port:
+            raise ConnectionRefusedError("the fixture proxy refuses the listener")
+        return connect(address, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "create_connection", create_connection)
+    user_proxy = fetch.Proxy(1, proxy.url)
+    try:
+        await (fetch if name == "chromium" else cloudflare)._get_browser()
+        deadline = time.monotonic() + 20
+        if name == "chromium":
+            await fetch.fetch_browser(pages.url + path, {}, deadline, None, 1500, False, user_proxy)
+        else:
+            await cloudflare.browse(pages.url + path, {}, deadline, wait_ms=1500, proxy=user_proxy)
+        assert any(t.startswith(pages.url) for t in proxy.targets)
+        assert pages.hits == 0
+    finally:
+        await (fetch.close_browser() if name == "chromium" else cloudflare.close())
+        pages.stop()

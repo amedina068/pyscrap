@@ -40,16 +40,17 @@ def test_shapes_point_at_the_fixture_server():
         assert shape["params"]["api_key"] == "{api_key}", shape["name"]
 
 
-def run_shape(shape, live_server, target, api_key) -> None:
-    subs = {"target": target.url, "api_key": api_key}
-    response = scrape(live_server, expand(shape["params"], subs), shape.get("headers"))
-    check(response, expand(GOLDEN[shape["name"]], subs), target)
-
-
 @pytest.mark.parametrize(
     "shape",
-    [s for s in load_shapes() if s["params"]["render_js"] == "false"],
-    ids=lambda s: s["name"],
+    [
+        pytest.param(
+            s,
+            id=s["name"],
+            marks=[pytest.mark.browser] if s["params"]["render_js"] != "false" else [],
+        )
+        for s in load_shapes()
+    ],
 )
-def test_plain_shape(shape, live_server, target, api_key):
-    run_shape(shape, live_server, target, api_key)
+def test_shape(shape, live_server, target, api_key):
+    subs = {"target": target.url, "api_key": api_key}
+    check(scrape(live_server, expand(shape, subs)), expand(GOLDEN[shape["name"]], subs), target)

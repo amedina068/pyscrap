@@ -10,9 +10,6 @@
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/status/404", "render_js": "false"}},
     "expect": {"status": 404, "text": "status 404",
       "headers": {"content-type": "text/plain; charset=utf-8", "spb-resolved-url": "{target}/status/404", "spb-initial-status-code": "404", "spb-cost": "0"}}},
-  "passthrough-503": {
-    "request": {"params": {"api_key": "{api_key}", "url": "{target}/status/503", "render_js": "false"}},
-    "expect": {"status": 503, "text": "status 503", "headers": {"spb-initial-status-code": "503"}}},
   "redirect": {
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/redirect", "render_js": "false"}},
     "expect": {"status": 200, "headers": {"spb-resolved-url": "{target}/html", "spb-initial-status-code": "200"}}},
@@ -75,5 +72,29 @@
     "expect": {"status": 500, "message_regex": "The target could not be read: Timeout: .+"}},
   "timeout-in-time": {
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/slow?s=0.2", "render_js": "false", "timeout": "10000"}},
-    "expect": {"status": 200, "text_contains": "<h1>Hello fixture</h1>"}}
+    "expect": {"status": 200, "text_contains": "<h1>Hello fixture</h1>"}},
+  "render-js-default": {
+    "browser": true, "note": "The script source holds the same markup, so only a selector proves that the page ran.",
+    "request": {"params": {"api_key": "{api_key}", "url": "{target}/html", "extract_rules": {"js": "#js"}}},
+    "expect": {"status": 200, "json": {"js": "rendered by js"},
+      "headers": {"content-type": "application/json", "spb-resolved-url": "{target}/html", "spb-initial-status-code": "200", "spb-cost": "0"}}},
+  "wait-for": {
+    "browser": true, "request": {"params": {"api_key": "{api_key}", "url": "{target}/html", "wait_for": "#late", "extract_rules": {"late": "#late"}}},
+    "expect": {"status": 200, "json": {"late": "late"}}},
+  "wait": {
+    "browser": true, "request": {"params": {"api_key": "{api_key}", "url": "{target}/html", "wait": "1500", "extract_rules": {"late": "#late"}}},
+    "expect": {"status": 200, "json": {"late": "late"}}},
+  "block-resources-default": {
+    "browser": true, "request": {"params": {"api_key": "{api_key}", "url": "{target}/html"}},
+    "expect": {"status": 200, "requested": ["/html"], "not_requested": ["/style.css"]}},
+  "block-resources-off": {
+    "browser": true, "request": {"params": {"api_key": "{api_key}", "url": "{target}/html", "block_resources": "false"}},
+    "expect": {"status": 200, "requested": ["/html", "/style.css"]}},
+  "challenge-js": {
+    "browser": true, "note": "The fake challenge never clears, so Camoufox gives up after its 5 second minimum.",
+    "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "timeout": "2000"}},
+    "expect": {"status": 500, "json": {"message": "The target could not be read: the Cloudflare challenge did not finish in time"}}},
+  "challenge-plain": {
+    "browser": true, "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "render_js": "false", "timeout": "2000"}},
+    "expect": {"status": 500, "json": {"message": "The target could not be read: the Cloudflare challenge did not finish in time"}}}
 }

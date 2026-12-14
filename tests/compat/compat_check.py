@@ -14,14 +14,14 @@ def expand(value, subs: dict[str, str]):
         return value
     if isinstance(value, dict):
         return {k: expand(v, subs) for k, v in value.items()}
-    if isinstance(value, list):
-        return [expand(v, subs) for v in value]
     return value
 
 
-def scrape(base: str, params: dict, headers: dict | None = None, path: str = "/api/v1/"):
-    query = {k: json.dumps(v) if isinstance(v, dict) else v for k, v in params.items()}
-    return httpx.get(f"{base}{path}", params=query, headers=headers, timeout=60)
+def scrape(base: str, request: dict) -> httpx.Response:
+    """Send a request dict with params, and optional headers and path."""
+    query = {k: json.dumps(v) if isinstance(v, dict) else v for k, v in request["params"].items()}
+    url = base + request.get("path", "/api/v1/")
+    return httpx.get(url, params=query, headers=request.get("headers"), timeout=60)
 
 
 def check(response: httpx.Response, expect: dict, target) -> None:
@@ -38,6 +38,11 @@ def check(response: httpx.Response, expect: dict, target) -> None:
         assert re.fullmatch(expect["message_regex"], response.json()["message"])
     if "length" in expect:
         assert len(response.content) == expect["length"]
+    paths = [request["path"] for request in target.requests]
+    for path in expect.get("requested", []):
+        assert path in paths, path
+    for path in expect.get("not_requested", []):
+        assert path not in paths, path
     if "forwarded" in expect or "not_forwarded" in expect:
         sent = {k.lower(): v for k, v in target.requests[-1]["headers"].items()}
         for name, value in expect.get("forwarded", {}).items():

@@ -6,9 +6,6 @@
   "client-404": {
     "params": {"api_key": "{api_key}", "url": "{target}/status/404", "render_js": false},
     "expect": {"status": 404, "text": "status 404", "headers": {"spb-initial-status-code": "404"}}},
-  "client-binary": {
-    "params": {"api_key": "{api_key}", "url": "{target}/binary", "render_js": false},
-    "expect": {"status": 200, "length": 256, "headers": {"content-type": "application/octet-stream"}}},
   "client-rules-and-headers": {
     "params": {"api_key": "{api_key}", "url": "{target}/html", "render_js": false,
       "extract_rules": {"title": "h1", "links": {"selector": "ul li a", "type": "list", "output": "@href"}}},

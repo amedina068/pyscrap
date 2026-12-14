@@ -5,8 +5,9 @@ import re
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
@@ -40,6 +41,19 @@ def connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def _immediate(conn: sqlite3.Connection) -> Iterator[None]:
+    """One BEGIN IMMEDIATE transaction. Any error, also in COMMIT, rolls it back."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        raise
+
+
 def _user_version(conn: sqlite3.Connection) -> int:
     return conn.execute("PRAGMA user_version").fetchone()[0]
 
@@ -67,16 +81,10 @@ def migrate(path: Path, folder: Traversable = MIGRATIONS) -> int:
         for number, file in files:
             if number <= version:
                 continue
-            conn.execute("BEGIN IMMEDIATE")
-            try:
+            with _immediate(conn):
                 if _user_version(conn) < number:
                     conn.executescript(file.read_text())
                     conn.execute(f"PRAGMA user_version = {number}")
-                conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
-                raise
         return _user_version(conn)
     finally:
         conn.close()
@@ -96,16 +104,8 @@ class Database:
         return await asyncio.wrap_future(self._writer.submit(self._transaction, fn))
 
     def _transaction[T](self, fn: Callable[[sqlite3.Connection], T]) -> T:
-        conn = self._write_conn
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            result = fn(conn)
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        conn.execute("COMMIT")
-        return result
+        with _immediate(self._write_conn):
+            return fn(self._write_conn)
 
     async def read[T](self, fn: Callable[[sqlite3.Connection], T]) -> T:
         """Run fn(conn) off the event loop on the read connection of the worker thread."""

@@ -48,6 +48,20 @@ async def test_failed_write_rolls_back(database):
     assert count == 0
 
 
+async def test_failed_commit_does_not_block_the_next_write(database):
+    schema = (
+        "CREATE TABLE p (id INTEGER PRIMARY KEY);"
+        "CREATE TABLE c (p INTEGER REFERENCES p (id) DEFERRABLE INITIALLY DEFERRED);"
+    )
+    await database.write(lambda conn: conn.executescript(schema))
+    # The deferred foreign key fails at COMMIT, not in the body.
+    with pytest.raises(sqlite3.IntegrityError):
+        await database.write(lambda conn: conn.execute("INSERT INTO c VALUES (1)"))
+    await database.write(lambda conn: conn.execute("INSERT INTO p VALUES (1)"))
+    count = await database.read(lambda conn: conn.execute("SELECT count(*) FROM p").fetchone()[0])
+    assert count == 1
+
+
 async def test_held_write_lock_does_not_stall_a_read(database):
     await database.write(lambda conn: conn.execute("CREATE TABLE t (x INTEGER)"))
     # A second writer (for example the CLI process) holds the strongest write lock.

@@ -122,7 +122,9 @@ def serve(args: argparse.Namespace) -> int:
         )
     )
     server.started_at = started_at
-    server.run()
+    # uvicorn shuts down on Ctrl+C, then raises the signal again. uvicorn.run catches it too.
+    with suppress(KeyboardInterrupt):
+        server.run()
     return 0
 
 

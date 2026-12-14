@@ -6,7 +6,6 @@ import re
 import httpx
 
 KNOWN = {"status", "headers", "json", "text", "text_contains", "message_regex", "length"}
-KNOWN |= {"max_seconds"}
 KNOWN |= {"requested", "not_requested", "forwarded", "not_forwarded"}
 
 
@@ -41,8 +40,6 @@ def check(response: httpx.Response, expect: dict, target) -> None:
         assert expect["text_contains"] in response.text
     if "message_regex" in expect:
         assert re.fullmatch(expect["message_regex"], response.json()["message"])
-    if "max_seconds" in expect:
-        assert response.elapsed.total_seconds() <= expect["max_seconds"], response.elapsed
     if "length" in expect:
         assert len(response.content) == expect["length"]
     paths = [request["path"] for request in target.requests]

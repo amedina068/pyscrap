@@ -66,9 +66,9 @@ def pages():
     server.stop()
 
 
-# Camoufox runs the WebSocket route of Playwright in an isolated world, so
-# the page WebSocket is not guarded there. Only Chromium has the guard.
-CAMOUFOX_WS_OPEN = pytest.mark.xfail(strict=True, reason="no WebSocket guard in Camoufox")
+# Known bypasses of the browser guards. The egress proxy of T-078 closes them.
+BYPASS = pytest.mark.xfail(strict=True, reason="known bypass, closed by T-078")
+WORKER_HOSTS = ["", "?h=localhost", "?h=127.0.0.1", "?h=%5B::1%5D"]
 
 
 @pytest.mark.browser
@@ -78,9 +78,15 @@ CAMOUFOX_WS_OPEN = pytest.mark.xfail(strict=True, reason="no WebSocket guard in 
         ("chromium", "/ws", "127.0.0.1", False),
         ("chromium", "/sw", "127.0.0.1", False),
         ("chromium", "/ws", PUBLIC_IP, True),
-        pytest.param("camoufox", "/ws", "127.0.0.1", False, marks=CAMOUFOX_WS_OPEN),
         ("camoufox", "/sw", "127.0.0.1", False),
         ("camoufox", "/ws", PUBLIC_IP, True),
+        *[
+            pytest.param("chromium", "/worker" + h, "127.0.0.1", False, marks=BYPASS)
+            for h in WORKER_HOSTS
+        ],
+        pytest.param("chromium", "/swproto", "127.0.0.1", False, marks=BYPASS),
+        pytest.param("camoufox", "/ws", "127.0.0.1", False, marks=BYPASS),
+        pytest.param("camoufox", "/worker", "127.0.0.1", False, marks=BYPASS),
     ],
 )
 def test_a_page_cannot_reach_a_private_listener(dns, pages, browser, path, listener_ip, reached):

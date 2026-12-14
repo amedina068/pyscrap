@@ -118,6 +118,8 @@ WORKER_HOSTS = ["", "?h=localhost", "?h=127.0.0.1", "?h=%5B::1%5D"]
     [
         ("chromium", "/ws", "127.0.0.1", False),
         ("chromium", "/sw", "127.0.0.1", False),
+        ("chromium", "/rtc?h=127.0.0.1", "127.0.0.1", False),
+        ("camoufox", "/rtc?h=127.0.0.1", "127.0.0.1", False),
         ("chromium", "/ws", PUBLIC_IP, True),
         ("camoufox", "/sw", "127.0.0.1", False),
         ("camoufox", "/ws", PUBLIC_IP, True),

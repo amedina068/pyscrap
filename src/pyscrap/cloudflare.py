@@ -104,8 +104,12 @@ async def _get_browser():
         if _browser is None or not _browser.is_connected():
             from camoufox.async_api import AsyncCamoufox
 
-            # Playwright's service_workers option has no effect in Camoufox. This setting has.
-            prefs: dict[str, object] = {"dom.serviceWorkers.enabled": False}
+            # Playwright's service_workers option has no effect in Camoufox. WebRTC UDP
+            # does not go through a proxy. These settings turn both off.
+            prefs: dict[str, object] = {
+                "dom.serviceWorkers.enabled": False,
+                "media.peerconnection.enabled": False,
+            }
             if not settings().allow_private:
                 # All traffic goes through the egress proxy, loopback included.
                 _egress = _egress or await EgressProxy.start()

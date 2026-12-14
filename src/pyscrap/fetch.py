@@ -156,11 +156,12 @@ async def _get_browser() -> Browser:
     global _playwright, _browser, _egress
     async with _browser_lock:
         if _browser is None or not _browser.is_connected():
-            args = []
+            # WebRTC UDP does not go through a proxy, so WebRTC sends no UDP at all.
+            args = ["--webrtc-ip-handling-policy=disable_non_proxied_udp"]
             if not settings().allow_private:
                 # All traffic goes through the egress proxy. <-loopback> includes loopback.
                 _egress = _egress or await egress.EgressProxy.start()
-                args = [
+                args += [
                     f"--proxy-server=127.0.0.1:{_egress.port}",
                     "--proxy-bypass-list=<-loopback>",
                 ]

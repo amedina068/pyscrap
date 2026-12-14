@@ -1,0 +1,226 @@
+"""Fetch one target URL: plain HTTP with a Chrome TLS fingerprint, or a real Chromium."""
+
+import asyncio
+import ipaddress
+import socket
+import time
+from dataclasses import dataclass, field
+from urllib.parse import urljoin, urlsplit
+
+from curl_cffi.requests import AsyncSession
+from playwright.async_api import Browser, Playwright, Route, async_playwright
+
+from .config import settings
+
+MAX_REDIRECTS = 10
+# ScrapingBee blocks these resource types when block_resources is true (its default).
+BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
+
+
+class FetchError(Exception):
+    """The target could not be read. The API answers 500."""
+
+
+class ForbiddenTarget(Exception):
+    """The target URL is not allowed. The API answers 400."""
+
+
+@dataclass
+class Result:
+    status: int
+    url: str
+    content: bytes
+    content_type: str
+    text: str | None = None
+    headers: dict[str, str] = field(default_factory=dict)
+
+
+# --- Target guard -----------------------------------------------------------
+
+_host_ok: dict[str, bool] = {}
+
+
+async def assert_public(url: str) -> None:
+    """Refuse a URL that is not http(s) or that points into a private network.
+
+    The service runs on a home machine. Without this check, a caller could use
+    it to read the home LAN, the tailnet or localhost.
+    """
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ForbiddenTarget(f"only http and https URLs are allowed: {url}")
+    if settings().allow_private:
+        return
+    if not await _is_public_host(parts.hostname):
+        raise ForbiddenTarget(f"the host {parts.hostname} is not a public address")
+
+
+async def _is_public_host(host: str) -> bool:
+    if host in _host_ok:
+        return _host_ok[host]
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        # An unknown host fails later as a fetch error, not as a forbidden target.
+        return True
+    ok = all(ipaddress.ip_address(info[4][0]).is_global for info in infos)
+    _host_ok[host] = ok
+    return ok
+
+
+# --- Politeness ---------------------------------------------------------------
+
+_host_locks: dict[str, asyncio.Lock] = {}
+_host_last: dict[str, float] = {}
+
+
+async def wait_turn(host: str) -> None:
+    """Keep at least `per_host_interval` seconds between two starts on one host."""
+    lock = _host_locks.setdefault(host, asyncio.Lock())
+    async with lock:
+        gap = settings().per_host_interval - (time.monotonic() - _host_last.get(host, 0.0))
+        if gap > 0:
+            await asyncio.sleep(gap)
+        _host_last[host] = time.monotonic()
+
+
+# --- Plain HTTP ---------------------------------------------------------------
+
+_http_slots: asyncio.Semaphore | None = None
+
+
+async def fetch_http(
+    url: str,
+    headers: dict[str, str],
+    timeout: float,
+    cookies: dict[str, str] | None = None,
+    impersonate: str = "chrome",
+) -> Result:
+    global _http_slots
+    _http_slots = _http_slots or asyncio.Semaphore(settings().http_concurrency)
+
+    async with _http_slots, AsyncSession(impersonate=impersonate, cookies=cookies) as session:
+        current = url
+        for _ in range(MAX_REDIRECTS + 1):
+            await assert_public(current)
+            try:
+                response = await session.get(
+                    current, headers=headers, timeout=timeout, allow_redirects=False
+                )
+            except Exception as exc:  # curl_cffi raises one class per curl error
+                raise FetchError(f"{type(exc).__name__}: {exc}") from exc
+
+            location = response.headers.get("location")
+            if response.status_code in (301, 302, 303, 307, 308) and location:
+                current = urljoin(current, location)
+                continue
+
+            content_type = response.headers.get("content-type", "")
+            return Result(
+                status=response.status_code,
+                url=current,
+                content=response.content,
+                content_type=content_type,
+                text=response.text if _is_text(content_type) else None,
+                headers=dict(response.headers),
+            )
+        raise FetchError(f"more than {MAX_REDIRECTS} redirects")
+
+
+def _is_text(content_type: str) -> bool:
+    ct = content_type.lower()
+    return ct == "" or ct.startswith("text/") or "json" in ct or "xml" in ct or "javascript" in ct
+
+
+# --- Chromium -----------------------------------------------------------------
+
+_playwright: Playwright | None = None
+_browser: Browser | None = None
+_browser_lock = asyncio.Lock()
+_browser_slots: asyncio.Semaphore | None = None
+
+
+async def _get_browser() -> Browser:
+    global _playwright, _browser
+    async with _browser_lock:
+        if _browser is None or not _browser.is_connected():
+            _playwright = _playwright or await async_playwright().start()
+            _browser = await _playwright.chromium.launch(executable_path=settings().chromium_path)
+        return _browser
+
+
+async def close_browser() -> None:
+    global _playwright, _browser
+    if _browser is not None:
+        await _browser.close()
+    if _playwright is not None:
+        await _playwright.stop()
+    _browser = _playwright = None
+
+
+async def fetch_browser(
+    url: str,
+    headers: dict[str, str],
+    timeout: float,
+    wait_for: str | None,
+    wait_ms: int,
+    block_resources: bool,
+) -> Result:
+    global _browser_slots
+    _browser_slots = _browser_slots or asyncio.Semaphore(settings().browser_concurrency)
+    await assert_public(url)
+
+    async with _browser_slots:
+        browser = await _get_browser()
+        context = await browser.new_context(locale="en-US", extra_http_headers=headers or None)
+        try:
+            await context.route("**/*", lambda route: _guard_route(route, block_resources))
+            page = await context.new_page()
+            page.set_default_timeout(timeout * 1000)
+            try:
+                response = await page.goto(url, wait_until="load")
+                if wait_for:
+                    await page.wait_for_selector(wait_for, state="attached")
+                if wait_ms:
+                    await page.wait_for_timeout(wait_ms)
+                html = await _settled_content(page)
+            except Exception as exc:
+                raise FetchError(f"{type(exc).__name__}: {exc}") from exc
+
+            return Result(
+                status=response.status if response else 200,
+                url=page.url,
+                content=html.encode(),
+                content_type="text/html; charset=utf-8",
+                text=html,
+            )
+        finally:
+            await context.close()
+
+
+async def _guard_route(route: Route, block_resources: bool) -> None:
+    request = route.request
+    if block_resources and request.resource_type in BLOCKED_TYPES:
+        await route.abort()
+        return
+    if not request.url.startswith(("http:", "https:")):
+        # data: and blob: URLs never leave the browser.
+        await route.continue_()
+        return
+    try:
+        await assert_public(request.url)
+    except ForbiddenTarget:
+        await route.abort()
+        return
+    await route.continue_()
+
+
+async def _settled_content(page) -> str:
+    # A page that redirects with JavaScript can be in the middle of a
+    # navigation when the content is read. Wait for it, then try again.
+    for _ in range(5):
+        try:
+            return await page.content()
+        except Exception:
+            await page.wait_for_load_state("load")
+    return await page.content()

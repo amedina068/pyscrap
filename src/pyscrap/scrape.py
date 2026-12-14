@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from fastapi.responses import JSONResponse, Response
 
-from . import cloudflare, fetch, requestlog
+from . import cloudflare, fetch, proxies, requestlog
 from .config import settings
 from .extract import RuleError, extract
 from .params import ScrapeParams
@@ -51,11 +51,18 @@ async def run_scrape(
     The finally queues one log row on every exit, also on a cancel (PLAN 12.2).
     """
     started = time.monotonic()
+    host = urlsplit(p.url).hostname or ""
+    proxy = None
     # Only a cancel keeps this outcome. 499 is the status for a request the client closed.
-    transport = _transport(p, urlsplit(p.url).hostname or "")
+    transport = _transport(p, host, proxy)
     outcome = _failed(499, "The request was cancelled", fetch.TARGET_ERROR, transport)
     try:
-        outcome = await _scrape(p, headers)
+        try:
+            proxy = await proxies.pick(p.premium_proxy, p.country_code)
+        except proxies.PoolError as exc:
+            outcome = _failed(exc.status, str(exc), proxies.PROXY_ERROR, transport)
+            return outcome
+        outcome = await _scrape(p, headers, proxy)
         return outcome
     except Exception as exc:
         message = f"pyscrap failed: {type(exc).__name__}: {exc}"
@@ -71,7 +78,7 @@ async def run_scrape(
                 "url": p.url,
                 "render_js": int(p.render_js),
                 "transport": outcome.transport,
-                "proxy_id": None,
+                "proxy_id": proxy.id if proxy else None,
                 "status": outcome.response.status_code,
                 "kind": outcome.kind,
                 "duration_ms": round((time.monotonic() - started) * 1000),
@@ -81,13 +88,13 @@ async def run_scrape(
         )
 
 
-def _transport(p: ScrapeParams, host: str) -> str:
+def _transport(p: ScrapeParams, host: str, proxy: fetch.Proxy | None) -> str:
     if not p.render_js:
         return "http"
-    return "camoufox" if cloudflare.is_stealth_host(host) else "chromium"
+    return "camoufox" if cloudflare.is_stealth_host(host, proxy) else "chromium"
 
 
-async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
+async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy | None) -> Outcome:
     host = urlsplit(p.url).hostname or ""
 
     timeout = settings().timeout
@@ -101,18 +108,19 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
         "wait_for": p.wait_for,
         "wait_ms": p.wait_ms,
         "block_resources": p.block_resources,
+        "proxy": proxy,
     }
-    transport = _transport(p, host)
+    transport = _transport(p, host, proxy)
     try:
         if transport == "http":
-            result = await cloudflare.fetch_plain(p.url, host, headers, timeout)
+            result = await cloudflare.fetch_plain(p.url, host, headers, timeout, proxy)
         elif transport == "camoufox":
             result = await cloudflare.browse(p.url, headers, deadline, **page_options)
         else:
             result = await fetch.fetch_browser(p.url, headers, deadline, **page_options)
             if cloudflare.is_challenge(result):
                 log.info("challenge host=%s, opening Camoufox", host)
-                cloudflare.mark_stealth_host(host)
+                cloudflare.mark_stealth_host(host, proxy)
                 transport = "camoufox"
                 result = await cloudflare.browse(p.url, headers, deadline, **page_options)
     except fetch.ForbiddenTarget as exc:

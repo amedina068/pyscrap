@@ -3,9 +3,13 @@
 import shutil
 
 import pytest
+from conftest import TEST_KEY
+from fixtures.forward_proxy import ForwardProxy
 
-from pyscrap import proxies
+from pyscrap import cloudflare, db, fetch, proxies, requestlog
 from pyscrap.config import settings
+from pyscrap.params import parse_scrape_params
+from pyscrap.scrape import run_scrape
 
 PASSWORD = "proxy-pw-S3CRET"
 URL = f"http://proxyuser:{PASSWORD}@127.0.0.1:3128"
@@ -46,3 +50,83 @@ async def test_lost_secrets_give_a_typed_error_and_no_crash(database):
     shutil.rmtree(settings().data_dir / ".secrets")
     [row] = await proxies.list_proxies(database)
     assert row.error == "Cannot decrypt this proxy. Add it again."
+    with pytest.raises(proxies.PoolError, match="Cannot decrypt this proxy"):
+        await proxies.pick(False, "")
+
+
+@pytest.fixture(autouse=True)
+def fresh_turns(monkeypatch):
+    monkeypatch.setattr(proxies, "_turns", {})
+
+
+@pytest.fixture
+def forward_proxy():
+    server = ForwardProxy()
+    yield server
+    server.stop()
+
+
+def logged(app_client, database, columns="status, kind, proxy_id"):
+    app_client.portal.call(requestlog.drain)
+    conn = db.connect(database.path)
+    try:
+        return conn.execute(f"SELECT {columns} FROM request_log ORDER BY id").fetchall()
+    finally:
+        conn.close()
+
+
+async def test_an_empty_pool_goes_direct(database):
+    assert await proxies.pick(True, "us") is None
+
+
+async def test_pick_filters_by_class_and_country_and_takes_turns(database):
+    first = await proxies.add(database, "a", URL, country="US")
+    second = await proxies.add(database, "b", URL, country="us")
+    premium = await proxies.add(database, "c", URL, country="de", premium=True)
+    assert [(await proxies.pick(False, "us")).id for _ in range(3)] == [first, second, first]
+    assert (await proxies.pick(True, "")).id == premium
+    assert (await proxies.pick(True, "de")).url == URL
+    with pytest.raises(
+        proxies.PoolError, match="^No proxy matches premium_proxy=false country_code=de$"
+    ):
+        await proxies.pick(False, "de")
+
+
+def test_no_match_answers_400_with_no_fetch_and_a_log_row(app_client, database, target):
+    app_client.portal.call(proxies.add, database, "standard", URL)
+    params = {"api_key": TEST_KEY, "url": f"{target.url}/html", "render_js": "0"}
+    response = app_client.get(
+        "/api/v1/", params={**params, "premium_proxy": "1", "country_code": "US"}
+    )
+    message = "No proxy matches premium_proxy=true country_code=us"
+    assert (response.status_code, response.json()) == (400, {"message": message})
+    assert target.requests == []
+    assert logged(app_client, database) == [(400, "proxy_error", None)]
+
+
+def test_a_scrape_goes_through_the_picked_proxy(app_client, database, target, forward_proxy):
+    proxy_id = app_client.portal.call(proxies.add, database, "standard", forward_proxy.url)
+    # Only the fixture proxy can reach this host name.
+    url = target.url.replace("127.0.0.1", "site.example.com") + "/html"
+    response = app_client.get(
+        "/api/v1/", params={"api_key": TEST_KEY, "url": url, "render_js": "0"}
+    )
+    assert (response.status_code, forward_proxy.hits) == (200, 1)
+    assert logged(app_client, database) == [(200, "ok", proxy_id)]
+
+
+async def test_a_challenge_through_a_proxy_marks_only_that_proxy(database, target, monkeypatch):
+    proxy_id = await proxies.add(database, "standard", URL)
+    seen = []
+
+    async def page(url, headers, deadline, proxy=None, **options):
+        seen.append(proxy.id)
+        return fetch.Result(200, url, b"ok", "text/html", "ok")
+
+    monkeypatch.setattr(fetch, "fetch_browser", page)
+    monkeypatch.setattr(cloudflare, "browse", page)
+    monkeypatch.setattr(cloudflare, "is_challenge", lambda result: True)
+    outcome = await run_scrape(parse_scrape_params({"url": f"{target.url}/html"}), {}, "env:1")
+    assert (outcome.transport, seen) == ("camoufox", [proxy_id, proxy_id])
+    assert cloudflare.is_stealth_host("127.0.0.1", fetch.Proxy(proxy_id, URL))
+    assert not cloudflare.is_stealth_host("127.0.0.1")

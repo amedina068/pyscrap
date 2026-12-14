@@ -4,6 +4,7 @@ Only `display` (the URL with the password as ***) leaves this module. The decryp
 URL goes only into the fetch.Proxy that the transports get.
 """
 
+import asyncio
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,13 +12,27 @@ from urllib.parse import unquote, urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import clock, keyfile
+from . import clock, db, fetch, keyfile
+from .config import settings
 from .db import Database
 
 MAX_URL = 2048
 # fetch.Proxy.hide replaces each copy of the password text, so a short password breaks logs.
 MIN_PASSWORD = 8
 UNREADABLE = "Cannot decrypt this proxy. Add it again."
+# The request_log kind of a scrape that the pool cannot serve (PLAN 12.3).
+PROXY_ERROR = "proxy_error"
+
+# The round-robin turn of each (premium, country) pick.
+_turns: dict[tuple[bool, str], int] = {}
+
+
+class PoolError(Exception):
+    """The pool cannot serve this scrape. run_scrape answers `status` with this message."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class ProxyURLError(ValueError):
@@ -133,3 +148,39 @@ def _select_all(conn: sqlite3.Connection) -> list[tuple[bytes, dict]]:
             row["last_check_ok"] = bool(row["last_check_ok"])
         out.append((token, row))
     return out
+
+
+async def pick(premium: bool, country: str) -> fetch.Proxy | None:
+    """The next proxy for a scrape. None means direct: the pool has no enabled proxy.
+
+    No match raises PoolError. A direct fetch there would show the IP of this host.
+    """
+    path = settings().db_path
+    rows = await asyncio.to_thread(_enabled, path)
+    if not rows:
+        return None
+    matches = [
+        (proxy_id, token)
+        for proxy_id, token, is_premium, where in rows
+        if bool(is_premium) == premium and country in ("", where)
+    ]
+    if not matches:
+        flag = str(premium).lower()
+        raise PoolError(f"No proxy matches premium_proxy={flag} country_code={country}", 400)
+    turn = _turns[premium, country] = _turns.get((premium, country), -1) + 1
+    proxy_id, token = matches[turn % len(matches)]
+    if (url := _decrypt(_fernet(path.parent), token)) is None:
+        raise PoolError(UNREADABLE, 500)
+    return fetch.Proxy(proxy_id, url)
+
+
+def _enabled(path: Path) -> list[tuple]:
+    if not path.exists():  # A unit test of run_scrape can run with no database.
+        return []
+    conn = db.connect(path)
+    try:
+        return conn.execute(
+            "SELECT id, url_encrypted, premium, country FROM proxies WHERE enabled = 1 ORDER BY id"
+        ).fetchall()
+    finally:
+        conn.close()

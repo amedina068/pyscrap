@@ -40,6 +40,7 @@ class ScrapeParams:
     # The timeout of the caller in seconds, or None.
     timeout: float | None
     country_code: str
+    premium_proxy: bool = False
 
 
 # A flag or a denylisted param with one of these values is off.
@@ -82,4 +83,5 @@ def parse_scrape_params(params: Mapping[str, str]) -> ScrapeParams:
         wait_ms=min(int(wait), 35000) if wait.isdigit() else 0,
         timeout=int(timeout) / 1000 if timeout.isdigit() else None,
         country_code=params.get("country_code", "").lower(),
+        premium_proxy=_flag(params.get("premium_proxy"), False),
     )

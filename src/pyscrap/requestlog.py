@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from . import clock
 from .db import Database
+from .redact import redact
 
 log = logging.getLogger("pyscrap")
 
@@ -67,8 +68,9 @@ def put(row: dict) -> None:
     if _writer is None:
         return
     host = urlsplit(row["url"]).hostname or ""
+    row = {**row, "url": redact(row["url"]), "error": redact(row["error"]), "host": host}
     try:
-        _writer.queue.put_nowait({**row, "created_at": clock.iso(clock.now()), "host": host})
+        _writer.queue.put_nowait({**row, "created_at": clock.iso(clock.now())})
     except asyncio.QueueFull:
         _writer.dropped += 1
 

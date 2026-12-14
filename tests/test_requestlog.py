@@ -120,3 +120,12 @@ async def test_a_cancelled_scrape_writes_one_row(writer, target):
     target.hold.set()
     await requestlog.drain()
     assert await logged(writer, "status, error") == [(499, "The request was cancelled")]
+
+
+async def test_the_row_hides_secrets(writer):
+    url = "https://example.com/?api_key=SENTINEL"
+    requestlog.put(row(url=url, error=f"at https://u:p@example.com/ and {url}"))
+    await requestlog.drain()
+    hidden = "https://example.com/?api_key=***"
+    error = f"at https://***@example.com/ and {hidden}"
+    assert await logged(writer, "url, error") == [(hidden, error)]

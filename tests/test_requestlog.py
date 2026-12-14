@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
-from pyscrap import db, keys, requestlog, scrape
+from pyscrap import cloudflare, db, fetch, keys, requestlog, scrape
 from pyscrap.app import create_app
 from pyscrap.config import settings
 from pyscrap.params import parse_scrape_params
@@ -40,13 +40,24 @@ async def logged(database, columns="host, status"):
     )
 
 
-async def test_a_bad_batch_does_not_stop_the_writer(writer, caplog):
-    requestlog.put(row(status=None))
+async def test_a_bad_row_loses_only_itself(writer, caplog):
+    for status in (200, None, 201):
+        requestlog.put(row(status=status))
     await requestlog.drain()
-    requestlog.put(row())
-    await requestlog.drain()
-    assert await logged(writer) == [("example.com", 200)]
-    assert "lost a batch of 1 rows" in caplog.text
+    assert await logged(writer) == [("example.com", 200), ("example.com", 201)]
+    assert requestlog.dropped() == 1 and "the request log lost one row" in caplog.text
+
+
+async def test_rows_coalesce_for_up_to_1_s(writer, monkeypatch):
+    sizes, insert = [], requestlog._insert
+    monkeypatch.setattr(
+        requestlog, "_insert", lambda c, batch: sizes.append(len(batch)) or insert(c, batch)
+    )
+    for _ in range(5):
+        requestlog.put(row())
+        await asyncio.sleep(0.15)
+    await asyncio.sleep(1)
+    assert sizes == [5]
 
 
 async def test_the_flush_sets_last_used_at_once_for_each_key(writer, frozen_clock):
@@ -85,8 +96,8 @@ def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch
     conn = db.connect(database.path)
     key = keys.create(conn, "crawler")
 
-    def get(api_key, url):
-        params = {"api_key": api_key, "url": url, "render_js": "false"}
+    def get(api_key, url, **extra):
+        params = {"api_key": api_key, "url": url, "render_js": "false", **extra}
         app_client.get("/api/v1/", params=params)
 
     get("wrong", f"{target.url}/html")  # 401: no row
@@ -94,9 +105,16 @@ def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch
     get("test-key", f"{target.url}/status/404")
     get(key["key"], f"{target.url}/html")
     get("test-key", "http://127.0.0.1:1/")
+    get("test-key", f"{target.url}/slow?s=2", timeout="1000")
     monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "false")
     settings.cache_clear()
     get("test-key", f"{target.url}/html")  # 400 inside run_scrape
+
+    async def challenge(*args):
+        raise fetch.FetchError("no clearance", fetch.CHALLENGE)
+
+    monkeypatch.setattr(cloudflare, "fetch_plain", challenge)
+    get("test-key", "https://example.com/")
     app_client.portal.call(requestlog.drain)
     columns = "key_id, key_label, status, kind, transport, bytes > 0"
     rows = conn.execute(f"SELECT {columns} FROM request_log ORDER BY id").fetchall()
@@ -105,7 +123,9 @@ def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch
         (None, "env:1", 404, "target_error", "http", True),
         (key["id"], "crawler", 200, "ok", "http", True),
         (None, "env:1", 500, "target_error", "http", False),
+        (None, "env:1", 500, "timeout", "http", False),
         (None, "env:1", 400, "blocked", "http", False),
+        (None, "env:1", 500, "challenge", "http", False),
     ]
 
 

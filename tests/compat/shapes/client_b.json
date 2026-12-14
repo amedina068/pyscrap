@@ -1,0 +1,16 @@
+{
+  "note": "The parameter sets of one private caller. Each target is a path on the fixture server. A shape with synthetic true is not a recorded call. It adds the supported params that no caller sends.",
+  "shapes": [
+    {"name": "detail-plain-proxy", "params": {"api_key": "{api_key}", "url": "{target}/html", "render_js": "false", "premium_proxy": "true",
+      "extract_rules": {"title": "h1", "links": {"selector": "ul li a", "type": "list"}, "intro": "p.intro", "style": "head link@href", "date": ".date-missing"}}},
+    {"name": "detail-plain-attr", "params": {"api_key": "{api_key}", "url": "{target}/html", "render_js": "false",
+      "extract_rules": {"title": "h1", "first": "a[href=\"/p/1\"]"}}},
+    {"name": "detail-plain", "params": {"api_key": "{api_key}", "url": "{target}/html?isbn=0000000000000", "render_js": "false",
+      "extract_rules": {"title": "h1", "intro": "p.intro"}}},
+    {"name": "file-plain", "params": {"api_key": "{api_key}", "url": "{target}/binary", "render_js": "false"}},
+    {"name": "json-plain", "params": {"api_key": "{api_key}", "url": "{target}/html?format=json", "render_js": "false"}},
+    {"name": "file-query", "params": {"api_key": "{api_key}", "url": "{target}/binary?release=01/15/2026", "render_js": "false"}},
+    {"name": "detail-plain-timeout", "synthetic": true, "params": {"api_key": "{api_key}", "url": "{target}/html", "render_js": "false", "timeout": "30000",
+      "extract_rules": {"title": "h1"}}}
+  ]
+}

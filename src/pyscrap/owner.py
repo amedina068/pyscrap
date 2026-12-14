@@ -19,7 +19,8 @@ from .config import Settings
 
 TOKEN_LIFE = timedelta(hours=1)
 MIN_PASSWORD = 12
-SHORT_PASSWORD = f"Use a password of {MIN_PASSWORD} or more characters."
+MAX_PASSWORD = 1024
+PASSWORD_LENGTH = f"Use a password of {MIN_PASSWORD} to {MAX_PASSWORD} characters."
 INVALID_LINK = (
     "This setup link is not valid or was already used."
     " Restart the container or run pyscrap setup-url."
@@ -46,14 +47,13 @@ def new_token(data_dir: Path) -> str:
 
 
 def token_ok(data_dir: Path, given: str) -> bool:
-    """Read the token file now and compare in constant time. An expired token fails."""
+    """Read the token file now and compare in constant time. A bad or expired file fails."""
     try:
         stored = json.loads(token_path(data_dir).read_text())
-    except (OSError, ValueError):
+        expires_at, token = datetime.fromisoformat(stored["expires_at"]), stored["token"].encode()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
-    if clock.now() >= datetime.fromisoformat(stored["expires_at"]):
-        return False
-    return hmac.compare_digest(given.encode(), stored["token"].encode())
+    return clock.now() < expires_at and hmac.compare_digest(given.encode(), token)
 
 
 def remove_token(data_dir: Path) -> None:

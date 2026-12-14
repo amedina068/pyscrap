@@ -46,6 +46,9 @@ def test_an_expired_old_or_empty_token_is_refused(app_client, frozen_clock):
     frozen_clock.advance(hours=1)
     assert post(app_client, token).status_code == 403
     assert app_client.get("/admin/api/setup/status").json() == {"needs_setup": True}
+    for body in ("{}", "[]", '{"token": 1, "expires_at": "2099-01-01T00:00:00Z"}'):
+        owner.token_path(settings().data_dir).write_text(body)
+        assert post(app_client, "x").status_code == 403
 
 
 def test_the_token_stays_out_of_the_logs(app_client, caplog):
@@ -63,4 +66,5 @@ def test_a_password_under_12_chars_is_refused(app_client):
     token = new_token()
     short = post(app_client, token, "x" * 11)
     assert short.status_code == 400 and short.json()["field"] == "password"
+    assert post(app_client, token, "x" * 1025).json()["field"] == "password"
     assert post(app_client, token, "x" * 12).status_code == 204

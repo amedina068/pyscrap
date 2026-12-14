@@ -38,8 +38,8 @@ async def setup(body: SetupBody, request: Request) -> Response:
         return problem(409, OWNER_EXISTS, "token")
     if not owner.token_ok(data_dir, body.token):
         return problem(403, owner.INVALID_LINK, "token")
-    if len(body.password) < owner.MIN_PASSWORD:
-        return problem(400, owner.SHORT_PASSWORD, "password")
+    if not owner.MIN_PASSWORD <= len(body.password) <= owner.MAX_PASSWORD:
+        return problem(400, owner.PASSWORD_LENGTH, "password")
     password_hash = await asyncio.to_thread(owner.hash_password, body.password)
     # Two requests can pass the read above. The write transaction lets only one add the owner.
     if not await database.write(partial(owner.create, password_hash=password_hash)):

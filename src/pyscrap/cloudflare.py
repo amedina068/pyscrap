@@ -1,8 +1,8 @@
 """Get past a Cloudflare challenge with Camoufox, then reuse the cookie.
 
-Three targets show a Cloudflare challenge to this machine: ThreeZero,
-files1.comics.org and Hot Toys. Chromium through Playwright or patchright does
-not get past it. Camoufox (a modified Firefox) does, in about 8 seconds.
+Some targets show a Cloudflare managed challenge to a server. Chromium through
+Playwright or patchright does not get past it. Camoufox (a modified Firefox)
+does, in about 8 seconds.
 
 The flow:
 
@@ -252,7 +252,7 @@ async def fetch_plain(url: str, host: str, headers: dict[str, str], timeout: flo
             log.info("challenge host=%s, opening Camoufox", host)
             page = await browse(url, headers, time.monotonic() + timeout)
             if clearance_for(host) is None:
-                # No cookie, but the browser can show the page (Hot Toys).
+                # Some targets set no cookie, but the browser can show the page.
                 return page
     return await _http_with_clearance(url, host, headers, timeout)
 

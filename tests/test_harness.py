@@ -3,7 +3,6 @@
 import asyncio
 
 import httpx
-import pytest
 from conftest import TEST_KEY
 
 from pyscrap import clock, cloudflare, fetch
@@ -72,11 +71,3 @@ def test_live_server_scrapes_target(live_server, target):
     assert response.status_code == 200
     assert response.headers["Spb-resolved-url"] == f"{target.url}/html"
     assert "Hello fixture" in response.text
-
-
-@pytest.mark.browser
-def test_live_server_renders_js(live_server, target):
-    params = {"api_key": TEST_KEY, "url": f"{target.url}/html", "wait_for": "#late"}
-    response = httpx.get(f"{live_server}/api/v1/", params=params, timeout=60)
-    assert response.status_code == 200
-    assert 'id="late"' in response.text

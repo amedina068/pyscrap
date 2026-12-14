@@ -1,21 +1,83 @@
 """SQLite access. One thread does all writes. Each reader thread has its own connection."""
 
 import asyncio
+import re
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from importlib import resources
+from importlib.resources.abc import Traversable
 from pathlib import Path
+
+MIGRATIONS = resources.files("pyscrap") / "migrations"
+
+
+class SchemaTooNewError(RuntimeError):
+    pass
 
 
 def connect(path: Path) -> sqlite3.Connection:
     """Open a connection with no implicit transactions and the pragmas of every connection."""
     conn = sqlite3.connect(path, autocommit=True, check_same_thread=False)
     conn.execute("PRAGMA busy_timeout = 5000")
-    conn.execute("PRAGMA journal_mode = WAL")
+    # SQLite does not use the busy timeout for the switch to WAL. Two processes that
+    # open a new file at the same time can get SQLITE_BUSY, so retry for 5 s.
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            break
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() > deadline:
+                raise
+            time.sleep(0.01)
     conn.execute("PRAGMA synchronous = NORMAL")
     conn.execute("PRAGMA foreign_keys = ON")
     return conn
+
+
+def _user_version(conn: sqlite3.Connection) -> int:
+    return conn.execute("PRAGMA user_version").fetchone()[0]
+
+
+def migrate(path: Path, folder: Traversable = MIGRATIONS) -> int:
+    """Apply each NNN_*.sql file that is newer than user_version. Return the new version.
+
+    Each file runs in its own BEGIN IMMEDIATE transaction. A failed file leaves the
+    old version and no partial schema. A second process waits for the lock, reads
+    user_version again, and skips the files that the first process applied.
+    """
+    files = sorted(
+        (int(match[1]), file)
+        for file in folder.iterdir()
+        if (match := re.fullmatch(r"(\d+)_\w+\.sql", file.name))
+    )
+    latest = files[-1][0] if files else 0
+    conn = connect(path)
+    try:
+        if (version := _user_version(conn)) > latest:
+            raise SchemaTooNewError(
+                f"The database has schema version {version}, but this pyscrap knows only "
+                f"version {latest}. Install a newer pyscrap or restore a backup of {path}."
+            )
+        for number, file in files:
+            if number <= version:
+                continue
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if _user_version(conn) < number:
+                    conn.executescript(file.read_text())
+                    conn.execute(f"PRAGMA user_version = {number}")
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
+        return _user_version(conn)
+    finally:
+        conn.close()
 
 
 class Database:

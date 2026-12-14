@@ -34,6 +34,11 @@ async def writer(database):
     await requestlog.stop()
 
 
+async def until(check) -> None:
+    while not check():
+        await asyncio.sleep(0.01)
+
+
 async def logged(database, columns="host, status"):
     return await database.read(
         lambda conn: conn.execute(f"SELECT {columns} FROM request_log ORDER BY id").fetchall()
@@ -53,10 +58,10 @@ async def test_rows_coalesce_for_up_to_1_s(writer, monkeypatch):
     monkeypatch.setattr(
         requestlog, "_insert", lambda c, batch: sizes.append(len(batch)) or insert(c, batch)
     )
-    for _ in range(5):
+    for _ in range(5):  # 0.2 s of rows in a 1 s window
         requestlog.put(row())
-        await asyncio.sleep(0.15)
-    await asyncio.sleep(1)
+        await asyncio.sleep(0.05)
+    await asyncio.wait_for(until(lambda: sizes), 5)
     assert sizes == [5]
 
 
@@ -186,14 +191,16 @@ async def test_the_purge_deletes_old_rows_in_chunks_of_5000(database, frozen_clo
     conn = db.connect(database.path)
     add_rows(conn, "2025-12-01T00:00:00Z", 12_000)
     add_rows(conn, "2026-01-10T00:00:00Z", 10)
-    commits, write = [], database.write
+    commits, write, pauses, sleep = [], database.write, [], asyncio.sleep
     monkeypatch.setattr(database, "write", lambda fn: commits.append(1) or write(fn))
+    monkeypatch.setattr(asyncio, "sleep", lambda s: pauses.append(s) or sleep(0))
     assert await requestlog.purge(database, days=14) == 12_000
+    monkeypatch.setattr(asyncio, "sleep", sleep)
     assert conn.execute("SELECT COUNT(*) FROM request_log").fetchone()[0] == 10
-    assert len(commits) == 3
+    assert len(commits) == 3 and pauses == [0.05, 0.05]  # other writers get a turn
     add_rows(conn, "2025-12-01T00:00:00Z", 1)
     requestlog.start(database)  # the hourly loop runs one purge at start
-    while conn.execute("SELECT COUNT(*) FROM request_log").fetchone()[0] > 10:
-        await asyncio.sleep(0.01)
+    count = "SELECT COUNT(*) FROM request_log"
+    await asyncio.wait_for(until(lambda: conn.execute(count).fetchone()[0] == 10), 5)
     await requestlog.stop()
     conn.close()

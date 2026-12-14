@@ -96,6 +96,8 @@ async def purge(database: Database, days: int) -> int:
         total += deleted
         if deleted < PURGE_CHUNK:
             return total
+        # A pause between chunks lets the CLI and the other writers get the lock.
+        await asyncio.sleep(0.05)
 
 
 _writer: _Writer | None = None

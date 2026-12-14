@@ -11,6 +11,7 @@ from . import cloudflare, fetch, requestlog
 from .config import settings
 from .extract import RuleError, extract
 from .params import ScrapeParams
+from .redact import redact
 
 log = logging.getLogger("pyscrap")
 
@@ -57,8 +58,9 @@ async def run_scrape(
         outcome = await _scrape(p, headers)
         return outcome
     except Exception as exc:
-        log.exception("unexpected error js=%s transport=%s", p.render_js, transport)
         message = f"pyscrap failed: {type(exc).__name__}: {exc}"
+        # No traceback: its text can hold a secret that redact() cannot reach.
+        log.error("unexpected error js=%s transport=%s %s", p.render_js, transport, redact(message))
         outcome = _failed(500, message, fetch.TARGET_ERROR, transport)
         return outcome
     finally:
@@ -115,7 +117,7 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
     except fetch.ForbiddenTarget as exc:
         return _failed(400, str(exc), fetch.BLOCKED, transport)
     except fetch.FetchError as exc:
-        log.warning("fetch failed host=%s js=%s error=%s", host, p.render_js, exc)
+        log.warning("fetch failed host=%s js=%s error=%s", host, p.render_js, redact(str(exc)))
         message = f"The target could not be read: {exc}"
         if exc.kind == fetch.TIMEOUT:
             message = f"The target did not answer in {timeout:g} s"

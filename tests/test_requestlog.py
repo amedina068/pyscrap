@@ -3,7 +3,7 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
-from pyscrap import db, keys, requestlog, scrape
+from pyscrap import cloudflare, db, fetch, keys, requestlog, scrape
 from pyscrap.app import create_app
 from pyscrap.config import settings
 from pyscrap.params import parse_scrape_params
@@ -34,19 +34,35 @@ async def writer(database):
     await requestlog.stop()
 
 
+async def until(check) -> None:
+    while not check():
+        await asyncio.sleep(0.01)
+
+
 async def logged(database, columns="host, status"):
     return await database.read(
         lambda conn: conn.execute(f"SELECT {columns} FROM request_log ORDER BY id").fetchall()
     )
 
 
-async def test_a_bad_batch_does_not_stop_the_writer(writer, caplog):
-    requestlog.put(row(status=None))
+async def test_a_bad_row_loses_only_itself(writer, caplog):
+    for status in (200, None, 201):
+        requestlog.put(row(status=status))
     await requestlog.drain()
-    requestlog.put(row())
-    await requestlog.drain()
-    assert await logged(writer) == [("example.com", 200)]
-    assert "lost a batch of 1 rows" in caplog.text
+    assert await logged(writer) == [("example.com", 200), ("example.com", 201)]
+    assert requestlog.dropped() == 1 and "the request log lost one row" in caplog.text
+
+
+async def test_rows_coalesce_for_up_to_1_s(writer, monkeypatch):
+    sizes, insert = [], requestlog._insert
+    monkeypatch.setattr(
+        requestlog, "_insert", lambda c, batch: sizes.append(len(batch)) or insert(c, batch)
+    )
+    for _ in range(5):  # 0.2 s of rows in a 1 s window
+        requestlog.put(row())
+        await asyncio.sleep(0.05)
+    await asyncio.wait_for(until(lambda: sizes), 5)
+    assert sizes == [5]
 
 
 async def test_the_flush_sets_last_used_at_once_for_each_key(writer, frozen_clock):
@@ -85,8 +101,8 @@ def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch
     conn = db.connect(database.path)
     key = keys.create(conn, "crawler")
 
-    def get(api_key, url):
-        params = {"api_key": api_key, "url": url, "render_js": "false"}
+    def get(api_key, url, **extra):
+        params = {"api_key": api_key, "url": url, "render_js": "false", **extra}
         app_client.get("/api/v1/", params=params)
 
     get("wrong", f"{target.url}/html")  # 401: no row
@@ -94,9 +110,16 @@ def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch
     get("test-key", f"{target.url}/status/404")
     get(key["key"], f"{target.url}/html")
     get("test-key", "http://127.0.0.1:1/")
+    get("test-key", f"{target.url}/slow?s=2", timeout="1000")
     monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "false")
     settings.cache_clear()
     get("test-key", f"{target.url}/html")  # 400 inside run_scrape
+
+    async def challenge(*args):
+        raise fetch.FetchError("no clearance", fetch.CHALLENGE)
+
+    monkeypatch.setattr(cloudflare, "fetch_plain", challenge)
+    get("test-key", "https://example.com/")
     app_client.portal.call(requestlog.drain)
     columns = "key_id, key_label, status, kind, transport, bytes > 0"
     rows = conn.execute(f"SELECT {columns} FROM request_log ORDER BY id").fetchall()
@@ -105,7 +128,9 @@ def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch
         (None, "env:1", 404, "target_error", "http", True),
         (key["id"], "crawler", 200, "ok", "http", True),
         (None, "env:1", 500, "target_error", "http", False),
+        (None, "env:1", 500, "timeout", "http", False),
         (None, "env:1", 400, "blocked", "http", False),
+        (None, "env:1", 500, "challenge", "http", False),
     ]
 
 
@@ -131,11 +156,55 @@ async def test_the_row_hides_secrets(writer):
     assert await logged(writer, "url, error") == [(hidden, error)]
 
 
-async def test_an_error_that_escapes_logs_500_not_499(writer, target, monkeypatch):
-    monkeypatch.setattr(scrape, "extract", lambda *args, **kwargs: 1 / 0)  # not a RuleError
+async def test_an_error_that_escapes_logs_500_not_499(writer, target, monkeypatch, caplog):
+    def broken(*args, **kwargs):  # not a RuleError
+        raise ValueError("at https://example.com/?token=SENTINEL")
+
+    monkeypatch.setattr(scrape, "extract", broken)
     params = {"url": f"{target.url}/html", "extract_rules": '{"t": "h1"}'}
     p = parse_scrape_params({**params, "render_js": "false"})
     outcome = await run_scrape(p, {}, "env:1")
     await requestlog.drain()
     assert outcome.response.status_code == 500
     assert await logged(writer, "status, kind") == [(500, "target_error")]
+    assert "ValueError" in caplog.text and "SENTINEL" not in caplog.text
+
+
+def add_rows(conn, created_at, count):
+    columns = (
+        "created_at, key_label, host, url, render_js, transport, status, kind, duration_ms, bytes"
+    )
+    values = (
+        created_at,
+        "env:1",
+        "example.com",
+        "https://example.com/",
+        0,
+        "http",
+        200,
+        "ok",
+        1,
+        1,
+    )
+    conn.executemany(
+        f"INSERT INTO request_log ({columns}) VALUES ({', '.join('?' * 10)})", [values] * count
+    )
+
+
+async def test_the_purge_deletes_old_rows_in_chunks_of_5000(database, frozen_clock, monkeypatch):
+    conn = db.connect(database.path)
+    add_rows(conn, "2025-12-01T00:00:00Z", 12_000)
+    add_rows(conn, "2026-01-10T00:00:00Z", 10)
+    commits, write, pauses, sleep = [], database.write, [], asyncio.sleep
+    monkeypatch.setattr(database, "write", lambda fn: commits.append(1) or write(fn))
+    monkeypatch.setattr(asyncio, "sleep", lambda s: pauses.append(s) or sleep(0))
+    assert await requestlog.purge(database, days=14) == 12_000
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    assert conn.execute("SELECT COUNT(*) FROM request_log").fetchone()[0] == 10
+    assert len(commits) == 3 and pauses == [0.05, 0.05]  # other writers get a turn
+    add_rows(conn, "2025-12-01T00:00:00Z", 1)
+    requestlog.start(database)  # the hourly loop runs one purge at start
+    count = "SELECT COUNT(*) FROM request_log"
+    await asyncio.wait_for(until(lambda: conn.execute(count).fetchone()[0] == 10), 5)
+    await requestlog.stop()
+    conn.close()

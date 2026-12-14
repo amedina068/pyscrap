@@ -1,8 +1,6 @@
-"""Pages for the browser guard tests and the deadline tests.
+"""Pages for the guard and deadline tests. Browsers resolve *.localhost to 127.0.0.1 without DNS.
 
-The page server runs on 127.0.0.1. The listener runs on 127.0.0.1 and ::1 with
-one port. The browsers resolve each *.localhost name to 127.0.0.1 without DNS.
-A page reaches the listener at LISTENER_HOST, or at the host in its `h` param.
+A page reaches the listener (127.0.0.1 and ::1, one port) at LISTENER_HOST or at its `h` param.
 """
 
 import socket
@@ -17,13 +15,11 @@ PAGE_HOST = "page.localhost"
 LISTENER_HOST = "listener.localhost"
 
 WORKER = 'new Worker(URL.createObjectURL(new Blob([`new WebSocket("ws://LISTENER/")`])))'
+SW = 'navigator.serviceWorker.register("/sw.js")'
 SW_PROTO = 'ServiceWorkerContainer.prototype.register.call(navigator.serviceWorker, "/sw.js")'
 PAGES = {
     "/ws": ("text/html", '<title>ws</title><script>new WebSocket("ws://LISTENER/")</script>'),
-    "/sw": (
-        "text/html",
-        '<title>sw</title><script>navigator.serviceWorker.register("/sw.js")</script>',
-    ),
+    "/sw": ("text/html", f"<title>sw</title><script>{SW}</script>"),
     "/sw.js": ("text/javascript", 'fetch("http://LISTENER/", {mode: "no-cors"});'),
     "/worker": ("text/html", f"<title>worker</title><script>{WORKER}</script>"),
     "/swproto": ("text/html", f"<title>swproto</title><script>{SW_PROTO}</script>"),
@@ -53,12 +49,8 @@ class PageServer:
                     code, data = 200, body.replace("LISTENER", f"{host}:{port}").encode()
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
-                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
-
-            def log_message(self, *args) -> None:
-                pass
 
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._httpd.daemon_threads = True

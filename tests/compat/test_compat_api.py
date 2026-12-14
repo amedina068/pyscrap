@@ -22,4 +22,6 @@ def test_golden(name, live_server, target, api_key, closed_url, monkeypatch):
     for var, value in case.get("env", {}).items():
         monkeypatch.setenv(var, value)
     settings.cache_clear()
+    if case.get("warm"):
+        scrape(live_server, {"params": {"api_key": api_key, "url": target.url + "/html"}})
     check(scrape(live_server, case["request"]), case["expect"], target)

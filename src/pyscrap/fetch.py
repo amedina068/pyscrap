@@ -43,14 +43,23 @@ def wrap_error(exc: Exception, timeout_kind: str = TIMEOUT) -> FetchError:
 
 
 def ms_left(deadline: float, kind: str = TIMEOUT) -> float:
-    """Return the milliseconds until `deadline` (a time.monotonic value).
-
-    Raise a FetchError of this kind when the deadline has passed.
-    """
+    """Return the ms until `deadline` (time.monotonic). Raise a FetchError of `kind` after it."""
     left = (deadline - time.monotonic()) * 1000
     if left <= 0:
         raise FetchError("the request deadline passed", kind)
     return left
+
+
+async def within(deadline: float, kind: str, step):
+    """Await a browser step that has no timeout. A page or context that comes too late is closed."""
+    task = asyncio.ensure_future(step)
+    done, _ = await asyncio.wait([task], timeout=ms_left(deadline, kind) / 1000)
+    if not done:
+        task.add_done_callback(
+            lambda t: t.cancelled() or t.exception() or asyncio.ensure_future(t.result().close())
+        )
+        raise FetchError("the request deadline passed", kind)
+    return task.result()
 
 
 class ForbiddenTarget(Exception):
@@ -186,6 +195,7 @@ _playwright: Playwright | None = None
 _browser: Browser | None = None
 _browser_lock = asyncio.Lock()
 _browser_slots: asyncio.Semaphore | None = None
+CONTEXT = {"locale": "en-US", "service_workers": "block"}
 
 
 async def _get_browser() -> Browser:
@@ -216,20 +226,18 @@ async def fetch_browser(
     wait_ms: int,
     block_resources: bool,
 ) -> Result:
-    """Open the URL in Chromium. Every step ends at `deadline` (a time.monotonic value)."""
     global _browser_slots
     _browser_slots = _browser_slots or asyncio.Semaphore(settings().browser_concurrency)
     await assert_public(url)
 
     async with _browser_slots:
         browser = await _get_browser()
-        context = await browser.new_context(
-            locale="en-US", extra_http_headers=headers or None, service_workers="block"
-        )
+        step = browser.new_context(**CONTEXT, extra_http_headers=headers or None)
+        context = await within(deadline, TIMEOUT, step)
         try:
             await context.route("**/*", lambda route: _guard_route(route, block_resources))
             await context.route_web_socket("**/*", guard_web_socket)
-            page = await context.new_page()
+            page = await within(deadline, TIMEOUT, context.new_page())
             try:
                 response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
                 await page_steps(page, deadline, wait_for, wait_ms)

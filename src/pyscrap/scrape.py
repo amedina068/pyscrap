@@ -95,7 +95,6 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
         timeout = min(timeout, p.timeout)
 
     started = time.monotonic()
-    # One deadline for the whole request, also when Chromium falls back to Camoufox.
     deadline = started + timeout
     await fetch.wait_turn(host)
     page_options = {

@@ -36,6 +36,7 @@ from .fetch import (
     fetch_http,
     ms_left,
     page_steps,
+    within,
     wrap_error,
 )
 
@@ -101,9 +102,7 @@ async def _get_browser():
         if _browser is None or not _browser.is_connected():
             from camoufox.async_api import AsyncCamoufox
 
-            # Camoufox runs Playwright init scripts in an isolated world, so the
-            # service_workers="block" option of Playwright has no effect here.
-            # This Firefox setting blocks the service workers.
+            # Playwright's service_workers option has no effect in Camoufox. This setting has.
             _camoufox = AsyncCamoufox(
                 headless=True,
                 humanize=True,
@@ -128,21 +127,16 @@ async def browse(
     wait_ms: int = 0,
     block_resources: bool = False,
 ) -> Result:
-    """Open the URL in Camoufox, wait until the challenge is gone, keep the cookie.
-
-    Every step ends at `deadline` (a time.monotonic value). The deadline also
-    counts the wait for a slot and a cold browser launch. If the deadline
-    passes before the challenge is gone, the error kind is `challenge`.
-    """
+    """Open the URL in Camoufox, pass the challenge, keep the cookie. Each step ends at `deadline`."""
     global _slots
     _slots = _slots or asyncio.Semaphore(settings().stealth_concurrency)
     await assert_public(url)
 
     async with _slots:
-        # Do not launch a browser for a request that has no time left.
         ms_left(deadline, CHALLENGE)
         browser = await _get_browser()
-        page = await browser.new_page(extra_http_headers=headers or None)
+        step = browser.new_page(extra_http_headers=headers or None)
+        page = await within(deadline, CHALLENGE, step)
         context = page.context
         try:
             # The challenge loads its own scripts and styles, so resources

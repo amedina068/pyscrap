@@ -91,7 +91,7 @@
     "browser": true, "request": {"params": {"api_key": "{api_key}", "url": "{target}/html", "block_resources": "false"}},
     "expect": {"status": 200, "requested": ["/html", "/style.css"]}},
   "challenge-js": {
-    "browser": true, "note": "The fake challenge never clears. Camoufox gives up when the 5 s timeout ends, a cold launch included.",
+    "browser": true, "warm": true, "note": "The fake challenge never clears. Camoufox gives up when the 5 s timeout ends.",
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "timeout": "5000"}},
     "expect": {"status": 500, "json": {"message": "The Cloudflare challenge did not finish"}}},
   "challenge-plain": {

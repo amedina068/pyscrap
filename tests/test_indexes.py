@@ -68,7 +68,9 @@ def test_purge_searches_the_created_index(conn):
     assert "TEMP B-TREE" not in found
 
 
-@pytest.mark.parametrize("column, index", [("key_label", "request_log_label")])
+@pytest.mark.parametrize(
+    "column, index", [("key_label", "request_log_label"), ("host", "request_log_host")]
+)
 def test_log_filter_pages_by_its_index(conn, column, index):
     # Without the index, SQLite walks the rowid range and filters every row.
     found = plan(

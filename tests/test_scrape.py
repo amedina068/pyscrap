@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from pyscrap import static_files
 from pyscrap.app import create_app
 from pyscrap.config import Settings
 from pyscrap.params import parse_scrape_params
@@ -15,7 +16,9 @@ async def test_run_scrape_reads_the_target(target):
     assert target.requests[-1]["headers"]["X-Test"] == "one"
 
 
-def test_create_app_uses_its_settings_and_hides_the_docs():
+def test_create_app_uses_its_settings_and_hides_the_docs(monkeypatch, tmp_path):
+    # With a web build, the app fallback answers /docs with index.html.
+    monkeypatch.setattr(static_files, "STATIC_DIR", tmp_path / "missing")
     with TestClient(create_app(Settings(api_keys=["k"], _env_file=None))) as client:
         for path in ("/docs", "/redoc", "/openapi.json"):
             assert client.get(path).status_code == 404

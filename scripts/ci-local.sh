@@ -31,6 +31,16 @@ else
   echo "ci-local: npm is not installed, so the web checks did not run." >&2
 fi
 
+# The shell scripts. Without the shellcheck binary, run it in its container.
+scripts=(install.sh scripts/*.sh)
+if command -v shellcheck >/dev/null; then
+  shellcheck "${scripts[@]}"
+elif docker info >/dev/null 2>&1; then
+  docker run --rm -v "$PWD:/mnt:ro" -w /mnt koalaman/shellcheck:stable "${scripts[@]}"
+else
+  echo "ci-local: shellcheck and Docker are missing, so the shell checks did not run." >&2
+fi
+
 # The workflows. If actionlint is missing, the other checks still run.
 # A mise shim with no version set is on the PATH but does not run, so try each one.
 if actionlint -version >/dev/null 2>&1; then

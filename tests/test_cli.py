@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 import signal
@@ -47,6 +48,16 @@ def test_a_read_only_parent_gets_a_fix_for_the_parent(monkeypatch, tmp_path, cap
     assert cli.main(["serve", "--json"]) == 1
     [problem] = json.loads(capsys.readouterr().out)["errors"]
     assert problem["fix"].endswith(f"chown -R {os.getuid()} {parent}")
+
+
+def test_a_read_only_file_system_gets_the_mount_fix(monkeypatch, tmp_path):
+    def read_only(**kwargs):
+        raise OSError(errno.EROFS, "Read-only file system")
+
+    monkeypatch.setattr(cli.tempfile, "TemporaryFile", read_only)
+    problem = cli.write_problem(tmp_path)
+    assert problem["message"] == f"pyscrap cannot write to {tmp_path}: Read-only file system."
+    assert problem["fix"] == f"Mount {tmp_path} read-write."
 
 
 def test_a_sqlite_error_in_boot_exits_1(monkeypatch, capsys):

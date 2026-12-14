@@ -120,7 +120,11 @@ async def scrape(request: Request) -> Response:
 
     log.info(
         "host=%s js=%s status=%s bytes=%s %.1fs",
-        host, render_js, result.status, len(result.content), time.monotonic() - started,
+        host,
+        render_js,
+        result.status,
+        len(result.content),
+        time.monotonic() - started,
     )
 
     out_headers = {
@@ -131,7 +135,9 @@ async def scrape(request: Request) -> Response:
 
     if rules is not None and 200 <= result.status < 300:
         if result.text is None:
-            return _error(400, "extract_rules needs a text response, and the target sent binary data")
+            return _error(
+                400, "extract_rules needs a text response, and the target sent binary data"
+            )
         try:
             data = extract(result.text, rules, base_url=result.url)
         except RuleError as exc:

@@ -145,7 +145,9 @@ async def _get_browser() -> Browser:
     async with _browser_lock:
         if _browser is None or not _browser.is_connected():
             _playwright = _playwright or await async_playwright().start()
-            _browser = await _playwright.chromium.launch(executable_path=settings().chromium_path)
+            _browser = await _playwright.chromium.launch(
+                executable_path=settings().chromium_path or None
+            )
         return _browser
 
 
@@ -224,3 +226,13 @@ async def _settled_content(page) -> str:
         except Exception:
             await page.wait_for_load_state("load")
     return await page.content()
+
+
+def reset_state() -> None:
+    """Forget the host cache, the host turns, the slots, and the browser lock. Tests call it."""
+    global _http_slots, _browser_slots, _browser_lock
+    _host_ok.clear()
+    _host_locks.clear()
+    _host_last.clear()
+    _http_slots = _browser_slots = None
+    _browser_lock = asyncio.Lock()

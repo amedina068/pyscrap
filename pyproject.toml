@@ -9,11 +9,12 @@ authors = [
 ]
 requires-python = ">=3.13"
 dependencies = [
-    "camoufox[geoip]>=0.5.9",
+    "camoufox[geoip]==0.5.9",
+    "cryptography>=51.0.1",
     "curl-cffi>=0.17.1",
     "fastapi>=0.167.0",
     "parsel>=1.12.1",
-    "playwright>=1.62,<1.63",
+    "playwright==1.62.*",
     "pydantic-settings>=2.16.4",
     "uvicorn[standard]>=0.56.0",
 ]
@@ -27,6 +28,23 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.7",
+    "scrapingbee==2.2.*",
 ]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+# The formatter sets the line length. Long string literals stay on one line.
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["browser: needs Chromium and Camoufox. Skips when one is missing."]

@@ -21,6 +21,11 @@ class SchemaTooNewError(RuntimeError):
     pass
 
 
+def _is_busy(error: sqlite3.OperationalError) -> bool:
+    # The low byte is the primary code. SQLITE_BUSY_RECOVERY (261) is also a busy error.
+    return error.sqlite_errorcode & 0xFF == sqlite3.SQLITE_BUSY
+
+
 def connect(path: Path) -> sqlite3.Connection:
     """Open a connection with no implicit transactions and the pragmas of every connection."""
     conn = sqlite3.connect(path, autocommit=True, check_same_thread=False)
@@ -33,7 +38,7 @@ def connect(path: Path) -> sqlite3.Connection:
             conn.execute("PRAGMA journal_mode = WAL")
             break
         except sqlite3.OperationalError as error:
-            if error.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() > deadline:
+            if not _is_busy(error) or time.monotonic() > deadline:
                 raise
             time.sleep(0.01)
     conn.execute("PRAGMA synchronous = NORMAL")

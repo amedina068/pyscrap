@@ -83,3 +83,11 @@ async def test_close_stops_the_write_executor(tmp_path):
     database.close()
     with pytest.raises(RuntimeError):
         await database.write(pragma("foreign_keys"))
+
+
+@pytest.mark.parametrize("code, busy", [(5, True), (261, True), (517, True), (6, False)])
+def test_wal_switch_retries_every_busy_code(code, busy):
+    # 261 is SQLITE_BUSY_RECOVERY and 517 is SQLITE_BUSY_SNAPSHOT. 6 is SQLITE_LOCKED.
+    error = sqlite3.OperationalError("database is locked")
+    error.sqlite_errorcode = code
+    assert db._is_busy(error) is busy

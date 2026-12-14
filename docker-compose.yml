@@ -1,0 +1,19 @@
+# Build the image from this checkout and run it: docker compose up -d
+# The port binds to localhost only. To serve other hosts, put an HTTPS proxy in front.
+services:
+  pyscrap:
+    build: .
+    image: pyscrap:local
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - pyscrap:/data
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # The browsers need more than the default 64 MB of /dev/shm.
+    shm_size: 1gb
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  pyscrap:

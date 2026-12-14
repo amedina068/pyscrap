@@ -1,0 +1,12 @@
+# Send only the files that the build needs. Thus .env, .git, and data/ never get in.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+!tests/
+!web/
+**/__pycache__
+**/node_modules
+src/pyscrap/static

@@ -1,0 +1,19 @@
+# Run the published image: docker compose -f docker-compose.image.yml up -d
+# Set PYSCRAP_VERSION to pin a release, for example PYSCRAP_VERSION=0.1.0.
+# The port binds to localhost only. To serve other hosts, put an HTTPS proxy in front.
+services:
+  pyscrap:
+    image: ghcr.io/amedina068/pyscrap:${PYSCRAP_VERSION:-latest}
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - pyscrap:/data
+    restart: unless-stopped
+    stop_grace_period: 30s
+    # The browsers need more than the default 64 MB of /dev/shm.
+    shm_size: 1gb
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  pyscrap:

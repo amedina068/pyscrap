@@ -5,6 +5,9 @@ import re
 
 import httpx
 
+KNOWN = {"status", "headers", "json", "text", "text_contains", "message_regex", "length"}
+KNOWN |= {"requested", "not_requested", "forwarded", "not_forwarded"}
+
 
 def expand(value, subs: dict[str, str]):
     """Replace the {name} placeholders in the strings of a JSON value."""
@@ -25,6 +28,7 @@ def scrape(base: str, request: dict) -> httpx.Response:
 
 
 def check(response: httpx.Response, expect: dict, target) -> None:
+    assert set(expect) <= KNOWN, f"unknown expect keys: {sorted(set(expect) - KNOWN)}"
     assert response.status_code == expect["status"], response.text[:300]
     for name, value in expect.get("headers", {}).items():
         assert response.headers.get(name) == value, name

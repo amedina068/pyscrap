@@ -1,4 +1,4 @@
-"""Shared fixtures. Only the slices S1a and S4 edit this file."""
+"""Shared fixtures for the tests."""
 
 import json
 import os

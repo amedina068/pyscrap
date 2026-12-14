@@ -10,11 +10,12 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import Response
+from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
+from fastapi.responses import JSONResponse, Response
 
-from . import cloudflare, config, db, fetch, keyfile, keys, requestlog
-from .admin import setup
+from . import cloudflare, db, fetch, keyfile, keys, requestlog
+from .admin import auth, routers, setup
 from .config import Settings
 from .params import ParamError, parse_scrape_params
 from .scrape import SANDBOX, error_response, run_scrape
@@ -36,7 +37,9 @@ def boot(settings: Settings) -> Path:
 async def lifespan(app: FastAPI):
     # serve boots first, so that a failure exits with a clear message. Each step is
     # idempotent. The boot here lets a test client or a bare uvicorn start the app.
-    app.state.db = db.Database(boot(app.state.settings or config.settings()))
+    settings = auth.config_of(app)
+    app.state.db = db.Database(boot(settings))
+    app.state.session_key = keyfile.session_key(keyfile.load_secret_key(settings.data_dir))
     requestlog.start(app.state.db)
     yield
     # uvicorn stops new requests before this point. The database closes last.
@@ -56,6 +59,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.in_flight = Counter()
     app.include_router(router)
     app.include_router(setup.router)
+    app.include_router(routers.public)
+    app.include_router(routers.private)
+
+    @app.exception_handler(HTTPException)
+    async def admin_errors(request: Request, exc: HTTPException) -> Response:
+        # The admin routes raise with a {"message", "field"} detail.
+        if isinstance(exc.detail, dict):
+            return JSONResponse(exc.detail, exc.status_code, exc.headers)
+        return await http_exception_handler(request, exc)
 
     @app.middleware("http")
     async def sandbox_api(request: Request, call_next):
@@ -76,7 +88,7 @@ def _request_key(request: Request) -> str:
 
 def _env_label(request: Request, key: str) -> str | None:
     """Return `env:<n>` for the n-th env key (1-based), or None."""
-    env_keys = (request.app.state.settings or config.settings()).api_keys
+    env_keys = auth.config_of(request.app).api_keys
     for n, env_key in enumerate(env_keys, 1):
         # Bytes, because compare_digest refuses a str that is not ASCII.
         if hmac.compare_digest(key.encode(), env_key.encode()):

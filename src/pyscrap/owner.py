@@ -84,6 +84,30 @@ def create(conn: sqlite3.Connection, password_hash: str) -> bool:
     return True
 
 
+def password_hash(conn: sqlite3.Connection) -> str | None:
+    row = conn.execute("SELECT password_hash FROM owner").fetchone()
+    return row[0] if row else None
+
+
+def epoch(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT value FROM settings WHERE name = 'session_epoch'").fetchone()
+    return int(row[0]) if row else 0
+
+
+def end_sessions(conn: sqlite3.Connection) -> None:
+    """Add 1 to the session epoch. A cookie with an old epoch stops working."""
+    conn.execute(
+        "INSERT INTO settings (name, value) VALUES ('session_epoch', '1')"
+        " ON CONFLICT (name) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
+    )
+
+
+def reset(conn: sqlite3.Connection) -> None:
+    """Delete the owner and end all sessions in the caller's transaction."""
+    conn.execute("DELETE FROM owner")
+    end_sessions(conn)
+
+
 def _b64(raw: bytes) -> str:
     return base64.b64encode(raw).decode()
 
@@ -95,7 +119,11 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, stored: str) -> bool:
-    _, n, r, p, salt, digest = stored.split("$")
-    salt_raw = base64.b64decode(salt)
-    given = hashlib.scrypt(password.encode(), salt=salt_raw, n=int(n), r=int(r), p=int(p))
-    return hmac.compare_digest(given, base64.b64decode(digest))
+    """Compare in constant time. A malformed stored hash fails."""
+    try:
+        _, n, r, p, salt, digest = stored.split("$")
+        salt_raw = base64.b64decode(salt)
+        given = hashlib.scrypt(password.encode(), salt=salt_raw, n=int(n), r=int(r), p=int(p))
+        return hmac.compare_digest(given, base64.b64decode(digest))
+    except (ValueError, OverflowError):
+        return False

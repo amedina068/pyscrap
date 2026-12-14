@@ -7,7 +7,8 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from .. import config, owner
+from .. import owner
+from . import auth
 
 router = APIRouter(prefix="/admin/api")
 
@@ -33,7 +34,7 @@ async def setup_status(request: Request) -> dict[str, bool]:
 @router.post("/setup")
 async def setup(body: SetupBody, request: Request) -> Response:
     database = request.app.state.db
-    data_dir = (request.app.state.settings or config.settings()).data_dir
+    data_dir = auth.config_of(request.app).data_dir
     if await database.read(owner.exists):
         return problem(409, OWNER_EXISTS, "token")
     if not owner.token_ok(data_dir, body.token):
@@ -45,4 +46,6 @@ async def setup(body: SetupBody, request: Request) -> Response:
     if not await database.write(partial(owner.create, password_hash=password_hash)):
         return problem(409, OWNER_EXISTS, "token")
     owner.remove_token(data_dir)
-    return Response(status_code=204)
+    response = Response(status_code=204)
+    auth.start_session(request, response, await database.read(owner.epoch))
+    return response

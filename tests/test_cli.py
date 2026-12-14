@@ -9,7 +9,7 @@ import sys
 import pytest
 from fixtures.cli import run
 
-from pyscrap import cli, db, keyfile
+from pyscrap import cli, db, keyfile, owner
 from pyscrap.config import settings
 
 
@@ -111,3 +111,13 @@ def test_an_unknown_key_message_shows_8_chars_of_the_ref(capsys):
 def test_a_new_data_dir_has_mode_700(capsys):
     assert run(capsys, "key:list")[0] == 0
     assert stat.S_IMODE(settings().data_dir.stat().st_mode) == 0o700
+
+
+def test_owner_reset_ends_the_sessions_and_prints_a_setup_url(app_client, capsys):
+    origin = {"origin": "http://testserver"}
+    body = {"token": owner.new_token(settings().data_dir), "password": "twelve chars"}
+    assert app_client.post("/admin/api/setup", json=body, headers=origin).status_code == 204
+    code, out = run(capsys, "owner:reset")
+    assert code == 0 and out["data"]["setup_url"].startswith("http://127.0.0.1:8080/setup?token=")
+    assert app_client.post("/admin/api/logout", headers=origin).status_code == 401
+    assert app_client.get("/admin/api/setup/status").json() == {"needs_setup": True}

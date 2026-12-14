@@ -1,0 +1,38 @@
+"""The admin API routers. Only the routes of the public router work without a session."""
+
+import asyncio
+
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel
+
+from .. import owner
+from . import auth
+from .setup import problem
+
+public = APIRouter(prefix="/admin/api")
+private = APIRouter(prefix="/admin/api", dependencies=[Depends(auth.require_session)])
+
+
+class LoginBody(BaseModel):
+    password: str = ""
+
+
+@public.post("/login")
+async def login(body: LoginBody, request: Request) -> Response:
+    database = request.app.state.db
+    stored = await database.read(owner.password_hash)
+    # The cheap checks come first, so a password of the wrong length never runs scrypt.
+    fits = stored is not None and owner.MIN_PASSWORD <= len(body.password) <= owner.MAX_PASSWORD
+    if not (fits and await asyncio.to_thread(owner.verify_password, body.password, stored)):
+        return problem(401, "Wrong password.", "password")
+    response = Response(status_code=204)
+    auth.start_session(request, response, await database.read(owner.epoch))
+    return response
+
+
+@private.post("/logout")
+async def logout(request: Request) -> Response:
+    await request.app.state.db.write(owner.end_sessions)
+    response = Response(status_code=204)
+    response.delete_cookie(auth.COOKIE)
+    return response

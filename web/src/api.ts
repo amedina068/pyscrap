@@ -44,3 +44,5 @@ export const setup = (token: string, password: string) =>
 export const login = (password: string) =>
   request('/login', { method: 'POST', body: { password }, redirect: false })
 export const logout = () => request('/logout', { method: 'POST' })
+// A query result must not be undefined, so the probe answers true.
+export const checkSession = () => request('/session').then(() => true)

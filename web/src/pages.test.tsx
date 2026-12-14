@@ -22,7 +22,8 @@ test('setup removes the token, blocks a short password, and goes to Keys', async
   expect(screen.getByLabelText('Owner password').getAttribute('type')).toBe('text')
   submit('Owner password', 'a'.repeat(12), 'Save password')
   await waitFor(() => expect(location.pathname).toBe('/keys'))
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ token: 'abc', password: 'a'.repeat(12) })
+  const body = JSON.parse(fetch.mock.calls[0][1].body)
+  expect(body).toEqual({ token: 'abc', password: 'a'.repeat(12) })
 })
 
 test('a used link shows the invalid-link copy', async () => {

@@ -39,6 +39,12 @@ async def login(body: LoginBody, request: Request) -> Response:
     return response
 
 
+@private.get("/session", status_code=204)
+async def session() -> Response:
+    # require_session answers 401 when the session is missing or ended.
+    return Response(status_code=204)
+
+
 @private.post("/logout")
 async def logout(request: Request) -> Response:
     await request.app.state.db.write(owner.end_sessions)

@@ -127,3 +127,9 @@ def test_a_login_or_setup_that_overlaps_owner_reset_gets_an_ended_session(app_cl
     body["token"] = owner.new_token(settings().data_dir)
     assert app_client.post("/admin/api/setup", json=body, headers=ORIGIN).status_code == 204
     assert logout(app_client).status_code == 401
+
+
+def test_the_session_probe_answers_204_with_a_session_and_401_without(owned):
+    assert owned.get("/admin/api/session").json() == {"message": "Log in first.", "field": ""}
+    login(owned)
+    assert owned.get("/admin/api/session").status_code == 204

@@ -13,7 +13,7 @@
     "expect": {"status": 200, "json": {"title": "Hello fixture", "links": ["/p/1", "/p/2"]},
       "forwarded": {"x-compat": "one"}, "not_forwarded": ["spb-x-compat"]}},
   "client-bearer-only": {
-    "note": "The client sends the key as a Bearer token. Today the service reads only the api_key param.",
+    "note": "The client sends the key as a Bearer token. Today the service reads only the api_key param. T-072 changes this.",
     "params": {"url": "{target}/html", "render_js": false},
     "expect": {"status": 401, "json": {"message": "Invalid api_key"}}}
 }

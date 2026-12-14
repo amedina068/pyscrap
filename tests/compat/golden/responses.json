@@ -91,10 +91,10 @@
     "browser": true, "request": {"params": {"api_key": "{api_key}", "url": "{target}/html", "block_resources": "false"}},
     "expect": {"status": 200, "requested": ["/html", "/style.css"]}},
   "challenge-js": {
-    "browser": true, "note": "The fake challenge never clears, so Camoufox gives up after its 5 second minimum.",
+    "browser": true, "note": "The fake challenge never clears, so Camoufox gives up after its 5 second minimum. T-010 changes this.",
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "timeout": "2000"}},
     "expect": {"status": 500, "json": {"message": "The target could not be read: the Cloudflare challenge did not finish in time"}}},
   "challenge-plain": {
-    "browser": true, "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "render_js": "false", "timeout": "2000"}},
+    "browser": true, "note": "The same give-up as challenge-js. T-010 changes this.", "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "render_js": "false", "timeout": "2000"}},
     "expect": {"status": 500, "json": {"message": "The target could not be read: the Cloudflare challenge did not finish in time"}}}
 }

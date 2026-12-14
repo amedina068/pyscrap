@@ -84,6 +84,16 @@ def pages():
     server.stop()
 
 
+def pin(monkeypatch, hosts: set[str]) -> None:
+    """Make the egress proxy connect these hosts to 127.0.0.1 with no check."""
+    check = guard.resolve_public
+
+    async def resolve_public(host: str) -> str:
+        return "127.0.0.1" if host in hosts else await check(host)
+
+    monkeypatch.setattr(guard, "resolve_public", resolve_public)
+
+
 @pytest.mark.parametrize(
     "line, answer",
     [
@@ -97,7 +107,7 @@ async def test_the_egress_proxy_connects_only_to_public_hosts(
     dns, target, monkeypatch, line, answer
 ):
     dns["lan.example.com"] = ["10.0.0.1"]
-    monkeypatch.setattr(egress, "ALLOW", {"site.example.com": "127.0.0.1"})
+    pin(monkeypatch, {"site.example.com"})
     proxy = await egress.EgressProxy.start()
     try:
         reader, writer = await asyncio.open_connection("127.0.0.1", proxy.port)
@@ -134,9 +144,7 @@ def test_a_page_cannot_reach_a_private_listener(
 ):
     dns[PAGE_HOST] = [PUBLIC_IP]
     dns[LISTENER_HOST] = [listener_ip]
-    # The egress proxy connects these hosts to the fixture server with no check.
-    allow = {PAGE_HOST: "127.0.0.1"} | ({LISTENER_HOST: "127.0.0.1"} if reached else {})
-    monkeypatch.setattr(egress, "ALLOW", allow)
+    pin(monkeypatch, {PAGE_HOST, LISTENER_HOST} if reached else {PAGE_HOST})
     if browser == "camoufox":
         cloudflare.mark_stealth_host(PAGE_HOST)
     params = {"api_key": TEST_KEY, "url": pages.url + path, "wait": "1500"}
@@ -146,3 +154,16 @@ def test_a_page_cannot_reach_a_private_listener(
     assert (pages.hits > 0) is reached
     # The lifespan closed the browsers and their egress proxies.
     assert fetch._egress is None and cloudflare._egress is None
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser", ["chromium", "camoufox"])
+def test_a_host_that_the_proxy_refuses_is_a_fetch_error(dns, browser):
+    if browser == "camoufox":
+        cloudflare.mark_stealth_host("missing.example.com")
+    with TestClient(create_app()) as client:
+        response = client.get(
+            "/api/v1/", params={"api_key": TEST_KEY, "url": "http://missing.example.com/"}
+        )
+    assert response.status_code == 500
+    assert response.json()["message"].startswith("The target could not be read")

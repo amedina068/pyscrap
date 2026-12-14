@@ -174,12 +174,12 @@ async def _get_browser() -> Browser:
 
 async def close_browser() -> None:
     global _playwright, _browser, _egress
+    if _egress is not None:  # First, so an error in the browser close cannot leak it.
+        await _egress.close()
     if _browser is not None:
         await _browser.close()
     if _playwright is not None:
         await _playwright.stop()
-    if _egress is not None:
-        await _egress.close()
     _browser = _playwright = _egress = None
 
 

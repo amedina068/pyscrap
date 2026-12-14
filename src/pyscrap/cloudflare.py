@@ -121,10 +121,10 @@ async def _get_browser():
 
 async def close() -> None:
     global _camoufox, _browser, _egress
+    if _egress is not None:  # First, so an error in the browser close cannot leak it.
+        await _egress.close()
     if _camoufox is not None:
         await _camoufox.__aexit__(None, None, None)
-    if _egress is not None:
-        await _egress.close()
     _camoufox = _browser = _egress = None
 
 

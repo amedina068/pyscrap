@@ -1,11 +1,6 @@
-"""A local forward proxy for the browsers. It connects only to public addresses.
+"""A forward proxy for all browser traffic, workers and WebSockets included.
 
-The browsers send every request through this proxy: page requests, the
-requests of workers and service workers, and WebSockets. The route guard
-in the browser does not see all of these. The proxy resolves the host,
-checks each address, and connects to the address that it checked, so a DNS
-change after the check has no effect. One client connection carries one
-request.
+It connects only to the public address that it checked, so DNS rebinding has no effect.
 """
 
 import asyncio
@@ -14,9 +9,7 @@ from urllib.parse import urlsplit
 
 from . import guard
 
-# Tests only: a host in this map connects to the mapped address with no check.
-ALLOW: dict[str, str] = {}
-
+# Chromium and Firefox turn this empty 403 from a proxy into a navigation error.
 REFUSED = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 HOP_HEADERS = (b"connection:", b"keep-alive:", b"proxy-connection:", b"proxy-authorization:")
 
@@ -58,8 +51,9 @@ class EgressProxy:
             if method != "CONNECT" and parts.scheme != "http":
                 raise ValueError(f"the proxy does not accept {target}")
             host = parts.hostname or ""
-            address = ALLOW.get(host) or await guard.resolve_public(host)
-            up_reader, upstream = await asyncio.open_connection(address, parts.port or 80)
+            address = await guard.resolve_public(host)
+            connect = asyncio.open_connection(address, parts.port or 80)
+            up_reader, upstream = await asyncio.wait_for(connect, 30)
             if method == "CONNECT":
                 writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             else:

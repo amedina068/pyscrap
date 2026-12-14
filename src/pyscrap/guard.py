@@ -1,8 +1,4 @@
-"""The target guard: refuse a URL or a host that points into a private network.
-
-The service runs on a home machine. Without this guard, a caller could use it
-to read the home LAN, the tailnet or localhost.
-"""
+"""The target guard. It refuses a URL or a host in a private network (LAN, tailnet, localhost)."""
 
 import asyncio
 import ipaddress

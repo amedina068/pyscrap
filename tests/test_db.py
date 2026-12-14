@@ -1,3 +1,4 @@
+import asyncio
 import sqlite3
 import threading
 import time
@@ -77,12 +78,21 @@ async def test_held_write_lock_does_not_stall_a_read(database):
     assert elapsed < 0.1
 
 
-async def test_close_stops_the_write_executor(tmp_path):
+async def test_close_stops_the_writer_and_closes_every_read_connection(tmp_path):
     database = db.Database(tmp_path / "pyscrap.db")
-    await database.read(pragma("foreign_keys"))
+
+    def slow_read(conn):  # Each read holds its thread, so the reads use different threads.
+        time.sleep(0.05)
+        return conn
+
+    conns = set(await asyncio.gather(*(database.read(slow_read) for _ in range(3))))
+    assert len(conns) == 3
     database.close()
     with pytest.raises(RuntimeError):
         await database.write(pragma("foreign_keys"))
+    for conn in conns:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+            conn.execute("SELECT 1")
 
 
 @pytest.mark.parametrize("code, busy", [(5, True), (261, True), (517, True), (6, False)])

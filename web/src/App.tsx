@@ -2,9 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState, type MouseEvent } from 'react'
 import { logout, setupStatus } from './api'
 import { KeysPage } from './pages/KeysPage'
+import { LoginPage } from './pages/LoginPage'
 import { LogPage } from './pages/LogPage'
 import { PlaygroundPage } from './pages/PlaygroundPage'
 import { ProxiesPage } from './pages/ProxiesPage'
+import { SetupPage } from './pages/SetupPage'
 import { navigate, useRoute } from './useRoute'
 
 // The route table of the shell. Each page has its own file.
@@ -29,13 +31,12 @@ export function App() {
     return (
       <p role="alert">
         {status.error.message}{' '}
-        <button type="button" onClick={() => status.refetch()}>
-          Retry
-        </button>
+        <button type="button" onClick={() => status.refetch()}>Retry</button>
       </p>
     )
   }
-  if (needsSetup || path === '/login') return null
+  if (needsSetup) return <SetupPage />
+  if (path === '/login') return <LoginPage />
   return <Shell path={path} />
 }
 
@@ -52,9 +53,7 @@ function Shell({ path }: { path: string }) {
               {label}
             </a>
           ))}
-          <button type="button" onClick={logOut}>
-            Log out
-          </button>
+          <button type="button" onClick={logOut}>Log out</button>
         </nav>
         {error && <p role="alert">{error}</p>}
       </header>

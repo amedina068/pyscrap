@@ -8,6 +8,7 @@ beforeEach(() => history.replaceState(null, '', '/keys'))
 test('the boot gate routes to setup while no owner exists', async () => {
   answers([200, { needs_setup: true }])
   renderWithClient(<App />)
+  expect(await screen.findByRole('heading', { name: 'Set up pyscrap' })).toBeTruthy()
   await waitFor(() => expect(location.pathname).toBe('/setup'))
 })
 

@@ -2,13 +2,8 @@ import { navigate } from './useRoute'
 
 /** The one error shape of the admin API. Status 0 means that the server did not answer. */
 export class ApiError extends Error {
-  status: number
-  field: string
-
-  constructor(status: number, message: string, field = '') {
+  constructor(readonly status: number, message: string, readonly field = '') {
     super(message)
-    this.status = status
-    this.field = field
   }
 }
 

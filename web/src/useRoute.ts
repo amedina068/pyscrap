@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 
 const NAVIGATE = 'pyscrap:navigate'
+const EVENTS = ['popstate', NAVIGATE]
 
 export function navigate(to: string, replace = false) {
   history[replace ? 'replaceState' : 'pushState'](null, '', to)
@@ -8,12 +9,8 @@ export function navigate(to: string, replace = false) {
 }
 
 function subscribe(onChange: () => void) {
-  window.addEventListener('popstate', onChange)
-  window.addEventListener(NAVIGATE, onChange)
-  return () => {
-    window.removeEventListener('popstate', onChange)
-    window.removeEventListener(NAVIGATE, onChange)
-  }
+  EVENTS.forEach((name) => window.addEventListener(name, onChange))
+  return () => EVENTS.forEach((name) => window.removeEventListener(name, onChange))
 }
 
 /** The current path. It changes on navigate() and on the back and forward buttons. */

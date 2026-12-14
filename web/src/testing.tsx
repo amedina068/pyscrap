@@ -13,11 +13,9 @@ export function renderWithClient(ui: ReactNode) {
 export function answers(...replies: ([number, unknown?] | null)[]) {
   const fetch = vi.fn()
   for (const reply of replies) {
-    if (reply === null) fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
-    else {
-      const body = reply[1] === undefined ? null : JSON.stringify(reply[1])
-      fetch.mockResolvedValueOnce(new Response(body, { status: reply[0] }))
-    }
+    const body = reply?.[1] === undefined ? null : JSON.stringify(reply[1])
+    if (reply) fetch.mockResolvedValueOnce(new Response(body, { status: reply[0] }))
+    else fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
   }
   vi.stubGlobal('fetch', fetch)
   return fetch

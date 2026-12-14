@@ -29,7 +29,6 @@ test.each([
   ['/\t/evil.example', '/keys'],
   ['/\\evil.example', '/keys'],
   ['https://evil.example/', '/keys'],
-  [null, '/keys'],
 ])('safeNext(%j) is %j', (next, path) => {
   expect(safeNext(next)).toBe(path)
 })

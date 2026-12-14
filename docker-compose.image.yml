@@ -10,6 +10,10 @@ services:
       - pyscrap:/data
     restart: unless-stopped
     stop_grace_period: 30s
+    # The browsers need more than the default 64 MB of /dev/shm.
+    shm_size: 1gb
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
 
 volumes:
   pyscrap:

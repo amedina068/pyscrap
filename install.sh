@@ -41,8 +41,10 @@ run() {
 }
 
 confirm() {
-  ((INTERACTIVE)) || return 0
+  ((INTERACTIVE && !DRY_RUN)) || return 0
   local answer
+  { : </dev/tty; } 2>/dev/null || fail "No terminal can answer the questions." \
+    "Run: install.sh --non-interactive"
   read -r -p "$1 [Y/n] " answer </dev/tty
   [[ -z "$answer" || "$answer" =~ ^[Yy] ]] || fail "Stopped by the user."
 }
@@ -65,13 +67,28 @@ container_exists() {
 
 start_container() {
   if container_exists; then
+    local image
+    image=$(docker inspect -f '{{.Config.Image}}' "$NAME")
+    if [[ "$image" != "$IMAGE" ]]; then
+      echo "! The container $NAME uses $image, not $IMAGE." >&2
+      echo "  To change the image: docker rm -f $NAME, then run install.sh again." >&2
+      echo "  The volume pyscrap keeps the data." >&2
+    fi
     confirm "A container named $NAME exists. Start it?"
     run docker start "$NAME"
     return
   fi
   confirm "Run $IMAGE on http://127.0.0.1:8080?"
   run docker run -d --name "$NAME" --restart unless-stopped --stop-timeout 30 \
-    -p 127.0.0.1:8080:8080 -v pyscrap:/data "$IMAGE"
+    -p 127.0.0.1:8080:8080 -v pyscrap:/data \
+    --shm-size=1g --cap-drop ALL --security-opt no-new-privileges "$IMAGE"
+}
+
+# Fail at once with the last log lines when the container does not run.
+stopped_early() {
+  [[ "$(docker inspect -f '{{.State.Status}}' "$NAME")" == running ]] && return 0
+  docker logs --tail 20 "$NAME" >&2
+  fail "The container $NAME stopped. Its last log lines are above."
 }
 
 # The lines that this start of the container printed.
@@ -82,7 +99,7 @@ start_logs() {
 wait_for_health() {
   ((DRY_RUN)) && { echo "+ wait for /health and the ready line"; return 0; }
   local waited=0
-  until docker exec "$NAME" python -c \
+  until stopped_early && docker exec "$NAME" python -c \
     "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)" \
     >/dev/null 2>&1 && grep -q "pyscrap is ready" <<<"$(start_logs)"; do
     ((waited < HEALTH_TIMEOUT)) || fail "pyscrap did not start in ${HEALTH_TIMEOUT}s." \

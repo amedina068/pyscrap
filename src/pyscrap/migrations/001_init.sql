@@ -28,7 +28,8 @@ CREATE TABLE api_keys (
 CREATE TABLE key_usage (
   key_id INTEGER NOT NULL REFERENCES api_keys (id),
   month TEXT NOT NULL,
-  count INTEGER NOT NULL DEFAULT 0
+  count INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (key_id, month)
 );
 
 CREATE TABLE proxies (

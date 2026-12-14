@@ -5,6 +5,7 @@ the plans at 300,000 or 7,000,000 log rows.
 """
 
 import sqlite3
+from datetime import UTC, datetime
 
 import pytest
 
@@ -37,3 +38,18 @@ def test_auth_lookup_searches_the_hash_index(conn):
     add_key(conn)
     with pytest.raises(sqlite3.IntegrityError):
         add_key(conn)
+
+
+async def test_usage_upsert_counts_each_utc_month(conn, frozen_clock, tmp_path):
+    key_id = add_key(conn)
+    database = db.Database(tmp_path / "pyscrap.db")
+    frozen_clock.at = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
+    await db.add_usage(database, key_id)
+    await db.add_usage(database, key_id)
+    frozen_clock.advance(seconds=1)
+    await db.add_usage(database, key_id)
+    with pytest.raises(sqlite3.IntegrityError):  # foreign key: no such key
+        await db.add_usage(database, key_id + 1)
+    database.close()
+    rows = conn.execute("SELECT month, count FROM key_usage ORDER BY month").fetchall()
+    assert rows == [("2026-12", 2), ("2027-01", 1)]

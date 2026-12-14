@@ -11,6 +11,8 @@ from importlib import resources
 from importlib.resources.abc import Traversable
 from pathlib import Path
 
+from . import clock
+
 MIGRATIONS = resources.files("pyscrap") / "migrations"
 
 
@@ -125,3 +127,15 @@ class Database:
             for conn in self._read_conns:
                 conn.close()
             self._read_conns.clear()
+
+
+async def add_usage(database: Database, key_id: int) -> None:
+    """Add 1 to the usage of the key in the current UTC month."""
+    month = clock.now().strftime("%Y-%m")
+    await database.write(
+        lambda conn: conn.execute(
+            "INSERT INTO key_usage (key_id, month, count) VALUES (?, ?, 1)"
+            " ON CONFLICT (key_id, month) DO UPDATE SET count = count + 1",
+            (key_id, month),
+        )
+    )

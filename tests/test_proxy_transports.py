@@ -1,10 +1,13 @@
 """The transports send a request through a user proxy (PLAN 4.6)."""
 
+import socket
+import time
+
 import pytest
 from curl_cffi.requests import AsyncSession
 from fixtures.forward_proxy import ForwardProxy
 
-from pyscrap import cloudflare, fetch
+from pyscrap import cloudflare, fetch, guard
 from pyscrap.config import settings
 
 
@@ -45,6 +48,61 @@ async def test_spike_a_browser_context_sends_its_requests_through_the_proxy(
         page = await (await browser.new_context(proxy=options)).new_page()
         response = await page.goto(via(target))
         assert response.status == 200
+        assert via(target) in proxy.targets
+    finally:
+        await (fetch.close_browser() if name == "chromium" else cloudflare.close())
+
+
+@pytest.fixture
+def guarded(monkeypatch):
+    """Turn the guard on. Only site.example.com resolves, to a public address."""
+    monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "false")
+    settings.cache_clear()
+
+    async def resolve(host: str) -> list[str]:
+        if host != "site.example.com":
+            raise socket.gaierror(f"unknown host {host}")
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(guard, "resolve", resolve)
+
+
+async def test_curl_sends_the_request_through_the_proxy(proxy, target, guarded):
+    result = await fetch.fetch_http(via(target), {}, 5, proxy=fetch.Proxy(1, proxy.url))
+    assert (result.status, proxy.hits) == (200, 1)
+
+
+async def test_an_unknown_host_is_forbidden_with_a_proxy(proxy, guarded):
+    # B-002: the proxy resolves the name, maybe to an address in its own network.
+    with pytest.raises(fetch.ForbiddenTarget):
+        await fetch.fetch_http("http://lan.example.com/", {}, 5, proxy=fetch.Proxy(1, proxy.url))
+    assert proxy.hits == 0
+
+
+async def test_the_proxy_password_is_not_in_the_error():
+    # B-003: curl puts a URL with an unknown scheme in its error text.
+    bad = fetch.Proxy(1, "socks9://user:pw-S3CRET@127.0.0.1:1")
+    with pytest.raises(fetch.FetchError) as error:
+        await fetch.fetch_http("http://site.example.com/", {}, 5, proxy=bad)
+    assert "pw-S3CRET" not in str(error.value)
+    assert "socks9://user:***@127.0.0.1:1" in str(error.value)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("name", ["chromium", "camoufox"])
+async def test_a_browser_sends_the_request_through_the_proxy(proxy, target, guarded, name):
+    deadline = time.monotonic() + 20
+    try:
+        if name == "chromium":
+            args = (deadline, None, 0, False)
+            result = await fetch.fetch_browser(
+                via(target), {}, *args, proxy=fetch.Proxy(1, proxy.url)
+            )
+        else:
+            result = await cloudflare.browse(
+                via(target), {}, deadline, proxy=fetch.Proxy(1, proxy.url)
+            )
+        assert result.status == 200 and "Hello fixture" in result.text
         assert via(target) in proxy.targets
     finally:
         await (fetch.close_browser() if name == "chromium" else cloudflare.close())

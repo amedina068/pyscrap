@@ -33,7 +33,7 @@ from .fetch import (
     FetchError,
     Result,
     _guard_route,
-    assert_public,
+    check_target,
     fetch_http,
     ms_left,
     page_steps,
@@ -135,22 +135,25 @@ async def browse(
     wait_for: str | None = None,
     wait_ms: int = 0,
     block_resources: bool = False,
+    proxy: fetch.Proxy | None = None,
 ) -> Result:
     """Open the URL in Camoufox, pass the challenge, keep the cookie. Each step ends at `deadline`."""
     global _slots
     _slots = _slots or asyncio.Semaphore(settings().stealth_concurrency)
-    await assert_public(url)
+    await check_target(url, proxy)
 
     async with _slots:
         ms_left(deadline, CHALLENGE)
         browser = await _get_browser()
         extra = {"extra_http_headers": headers or None}
+        if proxy:
+            extra["proxy"] = proxy.playwright()
         page = await within(deadline, CHALLENGE, browser.new_page, **extra)
         context = page.context
         try:
             # The challenge loads its own scripts and styles, so resources
             # are blocked only after the challenge is gone.
-            await context.route("**/*", lambda route: _guard_route(route, False))
+            await context.route("**/*", lambda route: _guard_route(route, False, proxy))
             cleared = False
             try:
                 response = await page.goto(
@@ -160,7 +163,7 @@ async def browse(
                 cleared = True
                 if block_resources:
                     await context.unroute("**/*")
-                    await context.route("**/*", lambda route: _guard_route(route, True))
+                    await context.route("**/*", lambda route: _guard_route(route, True, proxy))
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _content(page)
                 user_agent = await _evaluate(page, "navigator.userAgent")
@@ -168,7 +171,7 @@ async def browse(
                 raise
             except Exception as exc:
                 # Until the challenge is gone, a timeout means the challenge did not finish.
-                raise wrap_error(exc, TIMEOUT if cleared else CHALLENGE) from exc
+                raise wrap_error(exc, TIMEOUT if cleared else CHALLENGE, proxy) from exc
 
             await _keep_cookies(context, url, user_agent)
             # After a challenge, `response` is the challenge page. The page

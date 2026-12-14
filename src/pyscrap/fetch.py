@@ -3,7 +3,7 @@
 import asyncio
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin, urlsplit
 
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
@@ -42,10 +42,45 @@ class FetchError(Exception):
         self.kind = kind
 
 
-def wrap_error(exc: Exception, timeout_kind: str = TIMEOUT) -> FetchError:
+@dataclass(frozen=True)
+class Proxy:
+    """A user proxy. `id` keys the Cloudflare clearances. `url` can hold a password."""
+
+    id: int
+    url: str
+
+    def hide(self, text: str) -> str:
+        """Replace the proxy password in `text` with ***, so a proxy URL shows `user:***@host`."""
+        password = urlsplit(self.url).password
+        for secret in {password, unquote(password)} if password else ():
+            text = text.replace(secret, "***")
+        return text
+
+    def playwright(self) -> dict[str, str]:
+        """The `proxy` option of a Playwright context."""
+        parts = urlsplit(self.url)
+        server = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
+        return {
+            "server": server,
+            "username": unquote(parts.username or ""),
+            "password": unquote(parts.password or ""),
+        }
+
+
+def wrap_error(
+    exc: Exception, timeout_kind: str = TIMEOUT, proxy: Proxy | None = None
+) -> FetchError:
     """Make a FetchError from a curl_cffi or Playwright error. A timeout gets `timeout_kind`."""
     kind = timeout_kind if isinstance(exc, CurlTimeout | PlaywrightTimeout) else TARGET_ERROR
-    return FetchError(f"{type(exc).__name__}: {exc}", kind)
+    message = f"{type(exc).__name__}: {exc}"
+    return FetchError(proxy.hide(message) if proxy else message, kind)
+
+
+async def check_target(url: str, proxy: Proxy | None) -> None:
+    """Run the guard. With a proxy, the proxy resolves the name, so an unknown name is forbidden."""
+    await assert_public(url)
+    if proxy and not settings().allow_private:
+        await resolve_public(urlsplit(url).hostname or "")
 
 
 def ms_left(deadline: float, kind: str = TIMEOUT) -> float:
@@ -106,6 +141,7 @@ async def fetch_http(
     timeout: float,
     cookies: dict[str, str] | None = None,
     impersonate: str = "chrome",
+    proxy: Proxy | None = None,
 ) -> Result:
     global _http_slots
     _http_slots = _http_slots or asyncio.Semaphore(settings().http_concurrency)
@@ -113,13 +149,17 @@ async def fetch_http(
     async with _http_slots, AsyncSession(impersonate=impersonate, cookies=cookies) as session:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
-            await assert_public(current)
+            await check_target(current, proxy)
             try:
                 response = await session.get(
-                    current, headers=headers, timeout=timeout, allow_redirects=False
+                    current,
+                    headers=headers,
+                    timeout=timeout,
+                    allow_redirects=False,
+                    proxy=proxy.url if proxy else None,
                 )
             except Exception as exc:  # curl_cffi raises one class per curl error
-                raise wrap_error(exc) from exc
+                raise wrap_error(exc, proxy=proxy) from exc
 
             location = response.headers.get("location")
             if response.status_code in (301, 302, 303, 307, 308) and location:
@@ -191,18 +231,21 @@ async def fetch_browser(
     wait_for: str | None,
     wait_ms: int,
     block_resources: bool,
+    proxy: Proxy | None = None,
 ) -> Result:
     global _browser_slots
     _browser_slots = _browser_slots or asyncio.Semaphore(settings().browser_concurrency)
-    await assert_public(url)
+    await check_target(url, proxy)
 
     async with _browser_slots:
         browser = await _get_browser()
         options = {**CONTEXT, "extra_http_headers": headers or None}
+        if proxy:
+            options["proxy"] = proxy.playwright()
         context = await within(deadline, TIMEOUT, browser.new_context, **options)
         try:
-            await context.route("**/*", lambda route: _guard_route(route, block_resources))
-            await context.route_web_socket("**/*", guard_web_socket)
+            await context.route("**/*", lambda r: _guard_route(r, block_resources, proxy))
+            await context.route_web_socket("**/*", lambda ws: guard_web_socket(ws, proxy))
             page = await within(deadline, TIMEOUT, context.new_page)
             try:
                 response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
@@ -211,7 +254,7 @@ async def fetch_browser(
             except FetchError:
                 raise
             except Exception as exc:
-                raise wrap_error(exc) from exc
+                raise wrap_error(exc, proxy=proxy) from exc
 
             return Result(
                 status=response.status if response else 200,
@@ -233,7 +276,7 @@ async def page_steps(page, deadline: float, wait_for: str | None, wait_ms: int) 
         await page.wait_for_timeout(min(wait_ms, ms_left(deadline)))
 
 
-async def _guard_route(route: Route, block_resources: bool) -> None:
+async def _guard_route(route: Route, block_resources: bool, proxy: Proxy | None = None) -> None:
     request = route.request
     if block_resources and request.resource_type in BLOCKED_TYPES:
         await route.abort()
@@ -243,18 +286,18 @@ async def _guard_route(route: Route, block_resources: bool) -> None:
         await route.continue_()
         return
     try:
-        await assert_public(request.url)
+        await check_target(request.url, proxy)
     except ForbiddenTarget:
         await route.abort()
         return
     await route.continue_()
 
 
-async def guard_web_socket(ws: WebSocketRoute) -> None:
+async def guard_web_socket(ws: WebSocketRoute, proxy: Proxy | None = None) -> None:
     """Close a WebSocket to a private address. The HTTP route guard does not see WebSockets."""
     try:
         # ws:// becomes http://, and wss:// becomes https://.
-        await assert_public("http" + ws.url.removeprefix("ws"))
+        await check_target("http" + ws.url.removeprefix("ws"), proxy)
     except ForbiddenTarget:
         await ws.close()
         return

@@ -5,18 +5,22 @@ Exit codes: 0 success or no change, 1 a check or action failed, 2 bad input, 3 c
 """
 
 import argparse
+import asyncio
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import time
 from contextlib import suppress
+from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
 
 import uvicorn
 
-from . import db, keyfile
-from .config import settings
+from . import clock, db, keyfile
+from .config import Settings, settings
 
 
 class BadInput(Exception):
@@ -34,6 +38,9 @@ def _parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="pyscrap")
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("serve", parents=[common], help="run the API server (the default)")
+    commands.add_parser("status", parents=[common], help="show the state of this install")
+    doctor = commands.add_parser("doctor", parents=[common], help="check this install")
+    doctor.add_argument("--fix", action="store_true", help="create the data dir and secrets")
     return parser
 
 
@@ -48,11 +55,15 @@ def error(code: str, message: str, fix: str = "") -> dict[str, str]:
     return {"code": code, "message": message, "fix": fix}
 
 
-def emit(command: str, as_json: bool, data: dict, errors: list[dict], code: int = 1) -> int:
+def emit(
+    command: str, as_json: bool, data: dict, errors: list[dict], code: int = 1, text: str = ""
+) -> int:
     """Print the result. Return 0 with no errors, else the given exit code."""
     if as_json:
         envelope = {"ok": not errors, "command": command, "schema": 1}
         print(json.dumps({**envelope, "data": data, "errors": errors}))
+    elif text:
+        print(text)
     for item in errors:
         print(f"✗ {item['message']}", file=sys.stderr)
         if item["fix"]:
@@ -115,7 +126,126 @@ def serve(args: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"serve": serve}
+def read_db(path: Path) -> dict:
+    """Read the counts. Open the file read-write, so that a missing file is an error."""
+    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True)
+    try:
+
+        def one(sql: str) -> int:
+            return conn.execute(sql).fetchone()[0]
+
+        return {
+            "schema_version": one("PRAGMA user_version"),
+            "owner_exists": bool(one("SELECT count(*) FROM owner")),
+            "key_count": one("SELECT count(*) FROM api_keys WHERE revoked_at IS NULL"),
+            "proxy_count": one("SELECT count(*) FROM proxies"),
+        }
+    finally:
+        conn.close()
+
+
+def db_problem(path: Path) -> tuple[dict, dict[str, str] | None]:
+    try:
+        return read_db(path), None
+    except sqlite3.Error as exc:
+        fix = "Run pyscrap serve one time. It creates the database."
+        return {}, error("database", f"pyscrap cannot read {path}: {exc}.", fix)
+
+
+async def _playwright_chromium() -> str:
+    # The sync API prints a pending-task warning when it stops at once.
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as pw:
+        return pw.chromium.executable_path
+
+
+def chromium_present(config: Settings) -> bool:
+    return Path(config.chromium_path or asyncio.run(_playwright_chromium())).exists()
+
+
+def camoufox_present() -> bool:
+    from camoufox.multiversion import get_active_path
+
+    return get_active_path() is not None
+
+
+def status(args: argparse.Namespace) -> int:
+    config = settings()
+    counts, problem = db_problem(config.data_dir / "pyscrap.db")
+    browsers = {"chromium": chromium_present(config), "camoufox": camoufox_present()}
+    data = {"version": version("pyscrap"), "data_dir": str(config.data_dir)}
+    data |= {"database_ok": problem is None, **counts, "browsers": browsers}
+    text = "\n".join(f"{name}: {value}" for name, value in data.items())
+    return emit("status", args.json, data, [problem] if problem else [], text=text)
+
+
+async def _launch_chromium(config: Settings) -> None:
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as pw:
+        await (await pw.chromium.launch(executable_path=config.chromium_path or None)).close()
+
+
+async def _launch_camoufox(config: Settings) -> None:
+    # Check first. AsyncCamoufox downloads the browser when it is missing.
+    if not camoufox_present():
+        raise RuntimeError("Camoufox is not installed")
+    from camoufox.async_api import AsyncCamoufox
+
+    async with AsyncCamoufox(headless=True, i_know_what_im_doing=True):
+        pass
+
+
+LAUNCHERS = {
+    "chromium": (_launch_chromium, "uv run playwright install chromium"),
+    "camoufox": (_launch_camoufox, "uv run camoufox fetch"),
+}
+
+
+def launch_problem(name: str, config: Settings) -> dict[str, str] | None:
+    launch, fix = LAUNCHERS[name]
+    try:
+        asyncio.run(asyncio.wait_for(launch(config), 60))
+    except Exception as exc:
+        reason = (str(exc) or type(exc).__name__).splitlines()[0]
+        return error(name, f"{name} did not launch: {reason}", fix)
+    return None
+
+
+# A clock before the first release of pyscrap is wrong.
+EARLIEST = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def doctor(args: argparse.Namespace) -> int:
+    config = settings()
+    errors = []
+    if args.fix:
+        try:
+            config.data_dir.mkdir(parents=True, exist_ok=True)
+            keyfile.load_secret_key(config.data_dir)
+        except (OSError, keyfile.KeyFileError) as exc:
+            errors.append(error("fix_failed", str(exc)))
+    missing = error("data_dir", f"{config.data_dir} does not exist.", "Run pyscrap doctor --fix.")
+    late = error(
+        "clock",
+        f"The system clock shows {clock.iso(clock.now())}.",
+        "Set the system time, for example: sudo timedatectl set-ntp true",
+    )
+    found = {
+        "data_dir": None if config.data_dir.is_dir() else missing,
+        "write_access": write_problem(config.data_dir),
+        **{name: launch_problem(name, config) for name in LAUNCHERS},
+        "database": db_problem(config.data_dir / "pyscrap.db")[1],
+        "clock": None if clock.now() >= EARLIEST else late,
+    }
+    errors += [problem for problem in found.values() if problem]
+    checks = {name: "fail" if problem else "ok" for name, problem in found.items()}
+    text = "\n".join(f"{result:4} {name}" for name, result in checks.items())
+    return emit("doctor", args.json, {"checks": checks}, errors, text=text)
+
+
+COMMANDS = {"serve": serve, "status": status, "doctor": doctor}
 
 
 def main(argv: list[str] | None = None) -> int:

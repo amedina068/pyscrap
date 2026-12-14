@@ -50,16 +50,27 @@ def list_keys(conn: sqlite3.Connection) -> list[dict]:
     return _rows(conn, f"SELECT {COLUMNS} FROM api_keys ORDER BY id")
 
 
-def revoke(conn: sqlite3.Connection, ref: str) -> dict | None:
+class UnknownKey(LookupError):
+    pass
+
+
+class AmbiguousKey(LookupError):
+    pass
+
+
+def revoke(conn: sqlite3.Connection, ref: str) -> dict:
     """Revoke the one key with this id or prefix. Return the key as it was before.
 
-    Return None when no key or more than one key matches.
+    A ref of digits only is an id. Run this in one BEGIN IMMEDIATE transaction, for example
+    in Database.write, so that the read and the update see the same row.
+    Raise UnknownKey when no key matches, and AmbiguousKey when two keys share the prefix.
     """
-    found = _rows(
-        conn, f"SELECT {COLUMNS} FROM api_keys WHERE CAST(id AS TEXT) = ? OR prefix = ?", (ref, ref)
-    )
-    if len(found) != 1:
-        return None
+    column = "id" if ref.isascii() and ref.isdigit() else "prefix"
+    found = _rows(conn, f"SELECT {COLUMNS} FROM api_keys WHERE {column} = ?", (ref,))
+    if not found:
+        raise UnknownKey(ref)
+    if len(found) > 1:
+        raise AmbiguousKey(ref)
     if found[0]["revoked_at"] is None:
         conn.execute(
             "UPDATE api_keys SET revoked_at = ? WHERE id = ?",

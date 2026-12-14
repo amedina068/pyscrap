@@ -93,7 +93,7 @@ def live_server():
 def database():
     """A migrated Database in the tmp data dir."""
     settings().data_dir.mkdir(parents=True, exist_ok=True)
-    path = settings().data_dir / "pyscrap.db"
+    path = settings().db_path
     migrate(path)
     database = Database(path)
     yield database

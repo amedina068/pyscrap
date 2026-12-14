@@ -31,7 +31,10 @@ def test_revoke_by_id_or_prefix_sets_revoked_at(conn, frozen_clock):
     assert keys.revoke(conn, str(first["id"]))["revoked_at"] is None
     assert keys.revoke(conn, second["prefix"])["revoked_at"] is None
     assert keys.revoke(conn, str(first["id"]))["revoked_at"] == "2026-01-15T12:00:00Z"
-    assert keys.revoke(conn, "psk_none") is None
+    with pytest.raises(keys.UnknownKey):
+        keys.revoke(conn, "psk_none")
+    with pytest.raises(keys.UnknownKey):
+        keys.revoke(conn, "99")
 
 
 def test_find_reads_named_columns_and_the_usage_of_the_clock_month(conn, database, frozen_clock):
@@ -45,5 +48,6 @@ def test_revoke_of_a_shared_prefix_revokes_no_key(conn, frozen_clock):
     for name in ("a", "b"):
         keys.create(conn, name)
     conn.execute("UPDATE api_keys SET prefix = 'psk_same'")
-    assert keys.revoke(conn, "psk_same") is None
+    with pytest.raises(keys.AmbiguousKey):
+        keys.revoke(conn, "psk_same")
     assert [k["revoked_at"] for k in keys.list_keys(conn)] == [None, None]

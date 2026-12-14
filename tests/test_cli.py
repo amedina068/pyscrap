@@ -2,13 +2,14 @@ import json
 import os
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 
 import pytest
 from fixtures.cli import run
 
-from pyscrap import cli, db
+from pyscrap import cli, db, keyfile
 from pyscrap.config import settings
 
 
@@ -77,3 +78,36 @@ def test_key_create_list_and_revoke(capsys):
     conn.close()
     code, out = run(capsys, "key:revoke", "psk_same")
     assert code == 2 and out["errors"][0]["code"] == "ambiguous_key"
+
+
+def test_an_os_error_from_the_secret_key_exits_1_with_a_fix(monkeypatch, capsys):
+    def denied(data_dir):
+        raise PermissionError(13, "Permission denied", str(data_dir / ".secrets"))
+
+    monkeypatch.setattr(keyfile, "load_secret_key", denied)
+    assert cli.main(["serve", "--json"]) == 1
+    [problem] = json.loads(capsys.readouterr().out)["errors"]
+    assert problem["code"] == "boot_failed" and "Permission denied" in problem["message"]
+    assert problem["fix"].endswith(f"chown -R {os.getuid()} {settings().data_dir}")
+
+
+def test_a_failed_chromium_path_launch_names_the_path(monkeypatch):
+    async def fail(config):
+        raise RuntimeError("Executable doesn't exist")
+
+    monkeypatch.setitem(cli.LAUNCHERS, "chromium", (fail, "uv run playwright install chromium"))
+    monkeypatch.setenv("PYSCRAP_CHROMIUM_PATH", "/opt/none/chromium")
+    fix = cli.launch_problem("chromium", settings())["fix"]
+    assert "PYSCRAP_CHROMIUM_PATH=/opt/none/chromium" in fix
+
+
+def test_an_unknown_key_message_shows_8_chars_of_the_ref(capsys):
+    ref = "psk_" + "a1" * 20
+    code, out = run(capsys, "key:revoke", ref)
+    assert code == 2 and ref not in out["errors"][0]["message"] + capsys.readouterr().err
+    assert ref[:8] in out["errors"][0]["message"]
+
+
+def test_a_new_data_dir_has_mode_700(capsys):
+    assert run(capsys, "key:list")[0] == 0
+    assert stat.S_IMODE(settings().data_dir.stat().st_mode) == 0o700

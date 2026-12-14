@@ -25,7 +25,7 @@ log = logging.getLogger("pyscrap")
 
 def boot(settings: Settings) -> Path:
     """Create the data dir, run the migrations, and create the secret key. Return the DB path."""
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = settings.db_path
     db.migrate(path)
     keyfile.load_secret_key(settings.data_dir)

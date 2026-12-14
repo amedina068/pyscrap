@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response
 
@@ -14,11 +15,20 @@ from ..config import Settings
 COOKIE = "pyscrap_session"
 SESSION_LIFE = timedelta(days=7)
 LOG_IN_FIRST = {"message": "Log in first.", "field": ""}
+BAD_ORIGIN = {"message": "The Origin header must match the Host.", "field": ""}
 
 
 def config_of(app: FastAPI) -> Settings:
     """The settings of the app. With none, the settings of the environment."""
     return app.state.settings or config.settings()
+
+
+async def check_origin(request: Request) -> None:
+    """The CSRF rule. The scheme is not compared, because a TLS proxy can sit in front."""
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        netloc = urlsplit(request.headers.get("origin", "")).netloc.lower()
+        if not netloc or netloc != request.headers.get("host", "").lower():
+            raise HTTPException(403, BAD_ORIGIN)
 
 
 def _mac(key: bytes, body: str) -> str:

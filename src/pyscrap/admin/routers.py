@@ -9,8 +9,9 @@ from .. import owner
 from . import auth, setup
 from .setup import problem
 
-public = APIRouter(prefix="/admin/api")
-private = APIRouter(prefix="/admin/api", dependencies=[Depends(auth.require_session)])
+origin = Depends(auth.check_origin)
+public = APIRouter(prefix="/admin/api", dependencies=[origin])
+private = APIRouter(prefix="/admin/api", dependencies=[origin, Depends(auth.require_session)])
 public.add_api_route("/setup/status", setup.setup_status, methods=["GET"])
 public.add_api_route("/setup", setup.setup, methods=["POST"])
 

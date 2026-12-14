@@ -5,6 +5,8 @@ import subprocess
 import sys
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
 from pyscrap import owner
 from pyscrap.config import settings
 
@@ -15,8 +17,10 @@ def new_token() -> str:
     return owner.new_token(settings().data_dir)
 
 
-def post(client, token: str, password: str = PASSWORD):
-    return client.post("/admin/api/setup", json={"token": token, "password": password})
+def post(client, token: str, password: str = PASSWORD, origin: str | None = "http://testserver"):
+    headers = {"origin": origin} if origin else {}
+    body = {"token": token, "password": password}
+    return client.post("/admin/api/setup", json=body, headers=headers)
 
 
 def test_status_needs_setup_until_the_owner_exists(app_client):
@@ -68,3 +72,10 @@ def test_a_password_under_12_chars_is_refused(app_client):
     assert short.status_code == 400 and short.json()["field"] == "password"
     assert post(app_client, token, "x" * 1025).json()["field"] == "password"
     assert post(app_client, token, "x" * 12).status_code == 204
+
+
+@pytest.mark.parametrize("origin", [None, "null", "https://example.com", "http://testserver:81"])
+def test_a_post_without_the_same_origin_is_403(app_client, origin):
+    refused = post(app_client, new_token(), origin=origin)
+    assert refused.json() == {"message": "The Origin header must match the Host.", "field": ""}
+    assert app_client.post("/admin/api/login", json={}).status_code == 403

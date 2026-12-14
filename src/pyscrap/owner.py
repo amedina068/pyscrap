@@ -18,6 +18,7 @@ from . import clock
 from .config import Settings
 
 TOKEN_LIFE = timedelta(hours=1)
+CREDENTIALS = "SELECT (SELECT password_hash FROM owner), (SELECT value FROM settings WHERE name = 'session_epoch')"  # One statement, so one snapshot.
 MIN_PASSWORD = 12
 MAX_PASSWORD = 1024
 PASSWORD_LENGTH = f"Use a password of {MIN_PASSWORD} to {MAX_PASSWORD} characters."
@@ -73,15 +74,38 @@ def exists(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM owner").fetchone() is not None
 
 
-def create(conn: sqlite3.Connection, password_hash: str) -> bool:
-    """Add the owner in the caller's transaction. Return False when an owner exists."""
+def create(conn: sqlite3.Connection, password_hash: str) -> int | None:
+    """Add the owner in the caller's transaction. Return the epoch, or None when an owner exists."""
     if exists(conn):
-        return False
+        return None
     conn.execute(
         "INSERT INTO owner (id, password_hash, created_at) VALUES (1, ?, ?)",
         (password_hash, clock.iso(clock.now())),
     )
-    return True
+    return epoch(conn)
+
+
+def credentials(conn: sqlite3.Connection) -> tuple[str | None, int]:
+    row = conn.execute(CREDENTIALS).fetchone()
+    return row[0], int(row[1] or 0)
+
+
+def epoch(conn: sqlite3.Connection) -> int:
+    return credentials(conn)[1]
+
+
+def end_sessions(conn: sqlite3.Connection) -> None:
+    """Add 1 to the session epoch. A cookie with an old epoch stops working."""
+    conn.execute(
+        "INSERT INTO settings (name, value) VALUES ('session_epoch', '1')"
+        " ON CONFLICT (name) DO UPDATE SET value = CAST(value AS INTEGER) + 1"
+    )
+
+
+def reset(conn: sqlite3.Connection) -> None:
+    """Delete the owner and end all sessions in the caller's transaction."""
+    conn.execute("DELETE FROM owner")
+    end_sessions(conn)
 
 
 def _b64(raw: bytes) -> str:
@@ -95,7 +119,11 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, stored: str) -> bool:
-    _, n, r, p, salt, digest = stored.split("$")
-    salt_raw = base64.b64decode(salt)
-    given = hashlib.scrypt(password.encode(), salt=salt_raw, n=int(n), r=int(r), p=int(p))
-    return hmac.compare_digest(given, base64.b64decode(digest))
+    """Compare in constant time. A malformed stored hash fails."""
+    try:
+        _, n, r, p, salt, digest = stored.split("$")
+        salt_raw = base64.b64decode(salt)
+        given = hashlib.scrypt(password.encode(), salt=salt_raw, n=int(n), r=int(r), p=int(p))
+        return hmac.compare_digest(given, base64.b64decode(digest))
+    except (ValueError, OverflowError):
+        return False

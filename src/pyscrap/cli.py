@@ -56,6 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     revoke.add_argument("ref", help="the id or the prefix of the key")
     commands.add_parser("setup-url", parents=[common], help="print a new setup URL")
     commands.add_parser("install", parents=[common], help="prepare this install for an owner")
+    commands.add_parser("owner:reset", parents=[common], help="remove the owner, end the sessions")
     return parser
 
 
@@ -362,6 +363,17 @@ def install(args: argparse.Namespace) -> int:
     return emit(args.command, args.json, data, [], text=owner.setup_line(url))
 
 
+def owner_reset(args: argparse.Namespace) -> int:
+    def reset(conn: sqlite3.Connection) -> str | None:
+        owner.reset(conn)
+        return new_setup_url(conn)
+
+    url, problem = in_db(reset)
+    if problem:
+        return emit(args.command, args.json, {}, [problem])
+    return emit(args.command, args.json, {"setup_url": url}, [], text=owner.setup_line(url))
+
+
 COMMANDS = {
     "serve": serve,
     "status": status,
@@ -371,6 +383,7 @@ COMMANDS = {
     "key:revoke": key_revoke,
     "setup-url": setup_url,
     "install": install,
+    "owner:reset": owner_reset,
 }
 
 

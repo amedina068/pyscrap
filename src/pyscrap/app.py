@@ -11,16 +11,20 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import Response
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException
 
-from . import cloudflare, config, db, fetch, keyfile, keys, requestlog
-from .admin import setup
+from . import cloudflare, db, fetch, keyfile, keys, requestlog
+from .admin import auth, routers
 from .config import Settings
 from .params import ParamError, parse_scrape_params
 from .scrape import SANDBOX, error_response, run_scrape
 
 router = APIRouter()
 log = logging.getLogger("pyscrap")
+ADMIN_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
 def boot(settings: Settings) -> Path:
@@ -36,7 +40,9 @@ def boot(settings: Settings) -> Path:
 async def lifespan(app: FastAPI):
     # serve boots first, so that a failure exits with a clear message. Each step is
     # idempotent. The boot here lets a test client or a bare uvicorn start the app.
-    app.state.db = db.Database(boot(app.state.settings or config.settings()))
+    settings = auth.config_of(app)
+    app.state.db = db.Database(boot(settings))
+    app.state.session_key = keyfile.session_key(keyfile.load_secret_key(settings.data_dir))
     requestlog.start(app.state.db)
     yield
     # uvicorn stops new requests before this point. The database closes last.
@@ -54,8 +60,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     # The requests in flight for each database key. One process serves the API.
     app.state.in_flight = Counter()
+    # The failed logins of each client IP, for the login limiter.
+    app.state.login_failures = {}
     app.include_router(router)
-    app.include_router(setup.router)
+    app.include_router(routers.public)
+    app.include_router(routers.private)
+
+    @app.exception_handler(HTTPException)
+    async def admin_errors(request: Request, exc: HTTPException) -> Response:
+        # Every admin error has one shape: {"message", "field"}.
+        if not request.url.path.startswith("/admin/"):
+            return await http_exception_handler(request, exc)
+        body = exc.detail if isinstance(exc.detail, dict) else {"message": exc.detail, "field": ""}
+        return JSONResponse(body, exc.status_code, exc.headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def admin_invalid(request: Request, exc: RequestValidationError) -> Response:
+        if not request.url.path.startswith("/admin/"):
+            return await request_validation_exception_handler(request, exc)
+        # Only the message and the field name. The pydantic input can hold a password.
+        error = exc.errors()[0]
+        names = [part for part in error["loc"] if isinstance(part, str) and part != "body"]
+        return JSONResponse({"message": error["msg"], "field": names[-1] if names else ""}, 422)
 
     @app.middleware("http")
     async def sandbox_api(request: Request, call_next):
@@ -63,6 +89,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = await call_next(request)
         if request.url.path.startswith("/api/"):
             response.headers.update(SANDBOX)
+        elif request.url.path.startswith(("/admin", "/setup")):
+            response.headers.update(ADMIN_HEADERS)
         return response
 
     return app
@@ -76,7 +104,7 @@ def _request_key(request: Request) -> str:
 
 def _env_label(request: Request, key: str) -> str | None:
     """Return `env:<n>` for the n-th env key (1-based), or None."""
-    env_keys = (request.app.state.settings or config.settings()).api_keys
+    env_keys = auth.config_of(request.app).api_keys
     for n, env_key in enumerate(env_keys, 1):
         # Bytes, because compare_digest refuses a str that is not ASCII.
         if hmac.compare_digest(key.encode(), env_key.encode()):

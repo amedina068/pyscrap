@@ -1,3 +1,4 @@
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -5,7 +6,10 @@ from pyscrap import clock
 from pyscrap.config import Settings
 
 
-def test_defaults():
+def test_defaults(monkeypatch):
+    for name in list(os.environ):
+        if name.startswith("PYSCRAP_"):
+            monkeypatch.delenv(name)
     s = Settings(_env_file=None)
     assert s.port == 8080
     assert s.chromium_path == ""

@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.scripts]
-pyscrap = "pyscrap:main"
+pyscrap = "pyscrap.cli:main"
 
 [build-system]
 requires = ["uv_build>=0.13.4,<0.14.0"]

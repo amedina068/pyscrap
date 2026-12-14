@@ -130,3 +130,21 @@ async def test_a_challenge_through_a_proxy_marks_only_that_proxy(database, targe
     assert (outcome.transport, seen) == ("camoufox", [proxy_id, proxy_id])
     assert cloudflare.is_stealth_host("127.0.0.1", fetch.Proxy(proxy_id, URL))
     assert not cloudflare.is_stealth_host("127.0.0.1")
+
+
+@pytest.mark.parametrize("change", ["edit", "disable", "delete"])
+async def test_a_change_drops_the_clearances_of_the_proxy(database, change):
+    old = fetch.Proxy(await proxies.add(database, "a", URL), URL)
+    cloudflare.mark_stealth_host("example.com", old)
+    if change == "delete":
+        assert await proxies.delete(database, old.id)
+    else:
+        assert await proxies.edit(database, old.id, "b", "", False, enabled=change == "edit")
+    assert not cloudflare.is_stealth_host("example.com", old)
+    assert await proxies.pick(False, "") == (old if change == "edit" else None)
+
+
+async def test_a_new_proxy_does_not_reuse_the_id_of_a_deleted_one(database):
+    old = await proxies.add(database, "a", URL)
+    await proxies.delete(database, old)
+    assert await proxies.add(database, "b", URL) == old + 1

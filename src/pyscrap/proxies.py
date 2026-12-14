@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import clock, db, fetch, keyfile
+from . import clock, cloudflare, db, fetch, keyfile
 from .config import settings
 from .db import Database
 
@@ -106,22 +106,43 @@ async def add(
     """Store a new proxy. Return its id. A bad URL raises ProxyURLError."""
     # database.path is $DATA/pyscrap.db, so its folder holds .secrets.
     token = _fernet(database.path.parent).encrypt(validate(url).encode())
-    return await database.write(
-        lambda conn: (
-            conn.execute(
-                "INSERT INTO proxies (label, url_encrypted, display, country, premium, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?)",
-                (
-                    label,
-                    token,
-                    display(url),
-                    _country(country),
-                    int(premium),
-                    clock.iso(clock.now()),
-                ),
-            ).lastrowid
-        )
+    values = (label, token, display(url), _country(country), premium, clock.iso(clock.now()))
+    sql = (
+        "INSERT INTO proxies (label, url_encrypted, display, country, premium, created_at)"
+        " VALUES (?, ?, ?, ?, ?, ?)"
     )
+    return await database.write(lambda conn: conn.execute(sql, values).lastrowid)
+
+
+async def edit(
+    database: Database,
+    proxy_id: int,
+    label: str,
+    country: str | None,
+    premium: bool,
+    enabled: bool,
+    url: str | None = None,
+) -> bool:
+    """Replace the fields of a proxy. url=None keeps the URL. Return False for an unknown id."""
+    sets = {"label": label, "country": _country(country), "premium": premium, "enabled": enabled}
+    if url is not None:
+        token = _fernet(database.path.parent).encrypt(validate(url).encode())
+        sets |= {"url_encrypted": token, "display": display(url)}
+    sql = f"UPDATE proxies SET {', '.join(f'{name} = ?' for name in sets)} WHERE id = ?"
+    found = await database.write(
+        lambda conn: conn.execute(sql, (*sets.values(), proxy_id)).rowcount
+    )
+    # A clearance belongs to the old exit, so the changed proxy must solve the challenge again.
+    cloudflare.drop_proxy(proxy_id)
+    return found > 0
+
+
+async def delete(database: Database, proxy_id: int) -> bool:
+    """Delete a proxy. AUTOINCREMENT never gives its id to a new proxy."""
+    sql = "DELETE FROM proxies WHERE id = ?"
+    found = await database.write(lambda conn: conn.execute(sql, (proxy_id,)).rowcount)
+    cloudflare.drop_proxy(proxy_id)
+    return found > 0
 
 
 async def list_proxies(database: Database) -> list[ProxyRow]:

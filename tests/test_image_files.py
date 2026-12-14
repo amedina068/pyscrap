@@ -51,9 +51,9 @@ def test_install_dry_run_prints_the_localhost_bind():
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
-def check_version(tag: str, output: Path) -> subprocess.CompletedProcess:
+def check_version(tag: str, output: Path, ref_type: str = "tag") -> subprocess.CompletedProcess:
     script = ROOT / "scripts" / "check-version.sh"
-    env = {"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(output)}
+    env = {"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(output), "GITHUB_REF_TYPE": ref_type}
     return subprocess.run([script, tag], capture_output=True, text=True, env=env)
 
 
@@ -69,4 +69,11 @@ def test_check_version_fails_on_another_tag(tmp_path):
     result = check_version(tag, tmp_path / "output")
     assert result.returncode == 1
     assert f"The tag {tag} does not match the pyproject version {VERSION}." in result.stderr
+    assert not (tmp_path / "output").exists()
+
+
+def test_check_version_fails_on_a_branch_with_a_tag_name(tmp_path):
+    result = check_version(f"v{VERSION}", tmp_path / "output", ref_type="branch")
+    assert result.returncode == 1
+    assert f"v{VERSION} is a branch, not a tag." in result.stderr
     assert not (tmp_path / "output").exists()

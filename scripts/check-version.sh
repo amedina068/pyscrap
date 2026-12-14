@@ -7,6 +7,12 @@ cd "$(dirname "$0")/.."
 
 tag=${1:?Usage: scripts/check-version.sh <tag>}
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n 1)
+# In GitHub Actions, a branch can have a tag name. Only a tag can publish.
+if [[ "${GITHUB_REF_TYPE:-tag}" != tag ]]; then
+  echo "check-version: ✗ $tag is a branch, not a tag." >&2
+  echo "  Fix: run the workflow on the tag v$version." >&2
+  exit 1
+fi
 if [[ "$tag" != "v$version" ]]; then
   echo "check-version: ✗ The tag $tag does not match the pyproject version $version." >&2
   echo "  Fix: tag the release v$version, or change the version in pyproject.toml." >&2

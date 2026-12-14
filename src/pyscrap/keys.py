@@ -70,10 +70,11 @@ def revoke(conn: sqlite3.Connection, ref: str) -> dict | None:
 
 def find(conn: sqlite3.Connection, key: str) -> Key | None:
     """Return the key if it exists and is not revoked. Each request reads the database."""
-    row = conn.execute(
-        "SELECT k.id, k.name, k.monthly_quota, k.max_concurrency, COALESCE(u.count, 0)"
+    rows = _rows(
+        conn,
+        "SELECT k.id, k.name, k.monthly_quota, k.max_concurrency, COALESCE(u.count, 0) AS used"
         " FROM api_keys k LEFT JOIN key_usage u ON u.key_id = k.id AND u.month = ?"
         " WHERE k.hash = ? AND k.revoked_at IS NULL",
-        (clock.now().strftime("%Y-%m"), _sha256(key)),
-    ).fetchone()
-    return Key(*row) if row else None
+        (clock.month(), _sha256(key)),
+    )
+    return Key(**rows[0]) if rows else None

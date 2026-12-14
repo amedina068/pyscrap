@@ -80,3 +80,21 @@ def test_log_filter_pages_by_its_index(conn, column, index):
         1000,
     )
     assert found == f"SEARCH request_log USING INDEX {index} ({column}=? AND id<?)"
+
+
+@pytest.mark.parametrize(
+    "keyset, params", [("", ()), ("AND id < ? ", (1000,))], ids=["first", "next"]
+)
+def test_errors_only_needs_the_literal_for_the_partial_index(conn, keyset, params):
+    query = "SELECT * FROM request_log WHERE status >= {} " + keyset + "ORDER BY id DESC LIMIT 50"
+    # SQLite uses a bound value for a partial index only when the value is exactly 400
+    # and the planner can read it. QPSG stops that read, so the planner sees only `?`.
+    conn.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_QPSG, True)
+    bound = plan(conn, query.format("?"), 400, *params)
+    assert "request_log_err" not in bound
+    assert bound.startswith(
+        "SCAN request_log" if not params else "SEARCH request_log USING INTEGER"
+    )
+    literal = plan(conn, query.format("400"), *params)
+    assert "USING INDEX request_log_err" in literal, literal
+    assert "TEMP B-TREE" not in literal

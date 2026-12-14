@@ -41,6 +41,17 @@ def test_serve_prints_the_setup_url_last_while_no_owner_exists(monkeypatch, caps
     assert "→ Open" not in capsys.readouterr().err
 
 
+def test_a_failed_token_write_at_startup_exits_1(monkeypatch, capsys):
+    def denied(data_dir):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(owner, "new_token", denied)
+    monkeypatch.setenv("PYSCRAP_PORT", "0")
+    assert cli.main([]) == 1
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "✗ pyscrap cannot write the setup token" in err
+
+
 def test_setup_url_and_install_write_a_new_token(capsys):
     code, out = run(capsys, "setup-url")
     assert code == 0

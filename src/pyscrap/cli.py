@@ -103,16 +103,21 @@ def write_problem(data_dir: Path) -> dict[str, str] | None:
 
 class _ReadyServer(uvicorn.Server):
     started_at = 0.0
+    failed = False
 
     async def startup(self, sockets=None) -> None:
         await super().startup(sockets)
-        print(f"✓ pyscrap is ready ({time.monotonic() - self.started_at:.1f}s)", file=sys.stderr)
-        # The setup line is the last startup line. No other line prints the token.
         database = db.Database(settings().db_path)
         try:
             url = await database.write(new_setup_url)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"✗ pyscrap cannot write the setup token: {exc}", file=sys.stderr)
+            self.should_exit = self.failed = True
+            return
         finally:
             database.close()
+        print(f"✓ pyscrap is ready ({time.monotonic() - self.started_at:.1f}s)", file=sys.stderr)
+        # The setup line is the last startup line. No other line prints the token.
         if url:
             print(owner.setup_line(url), file=sys.stderr)
 
@@ -161,7 +166,7 @@ def serve(args: argparse.Namespace) -> int:
     # uvicorn shuts down on Ctrl+C, then raises the signal again. uvicorn.run catches it too.
     with suppress(KeyboardInterrupt):
         server.run()
-    return 0
+    return 1 if server.failed else 0
 
 
 def read_db(path: Path) -> dict:

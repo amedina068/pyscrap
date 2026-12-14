@@ -2,6 +2,7 @@
 
 import logging
 import time
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from fastapi.responses import JSONResponse, Response
@@ -23,7 +24,17 @@ def error_response(status: int, message: str) -> JSONResponse:
     return JSONResponse({"message": message}, status_code=status, headers=headers)
 
 
-async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
+@dataclass(frozen=True)
+class Outcome:
+    response: Response
+    answered: bool  # the target sent an answer, with any status. Only then usage counts.
+
+
+def _failed(status: int, message: str) -> Outcome:
+    return Outcome(error_response(status, message), answered=False)
+
+
+async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
     """Fetch the target of checked params. `headers` go to the target."""
     host = urlsplit(p.url).hostname or ""
 
@@ -50,17 +61,17 @@ async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
                 cloudflare.mark_stealth_host(host)
                 result = await cloudflare.browse(p.url, headers, timeout, **page_options)
     except fetch.ForbiddenTarget as exc:
-        return error_response(400, str(exc))
+        return _failed(400, str(exc))
     except fetch.FetchError as exc:
         log.warning("fetch failed host=%s js=%s error=%s", host, p.render_js, exc)
         if exc.kind == "timeout":
-            return error_response(500, f"The target did not answer in {timeout:g} s")
+            return _failed(500, f"The target did not answer in {timeout:g} s")
         if exc.kind == "challenge":
-            return error_response(500, "The Cloudflare challenge did not finish")
-        return error_response(500, f"The target could not be read: {exc}")
+            return _failed(500, "The Cloudflare challenge did not finish")
+        return _failed(500, f"The target could not be read: {exc}")
     except Exception as exc:
         log.exception("unexpected error host=%s js=%s", host, p.render_js)
-        return error_response(500, f"pyscrap failed: {type(exc).__name__}: {exc}")
+        return _failed(500, f"pyscrap failed: {type(exc).__name__}: {exc}")
 
     log.info(
         "host=%s js=%s status=%s bytes=%s %.1fs",
@@ -80,18 +91,18 @@ async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
 
     if p.rules is not None and 200 <= result.status < 300:
         if result.text is None:
-            return error_response(
-                400, "extract_rules needs a text response, and the target sent binary data"
-            )
+            message = "extract_rules needs a text response, and the target sent binary data"
+            return Outcome(error_response(400, message), answered=True)
         try:
             data = extract(result.text, p.rules, base_url=result.url)
         except RuleError as exc:
-            return error_response(400, str(exc))
-        return JSONResponse(data, status_code=result.status, headers=out_headers)
+            return Outcome(error_response(400, str(exc)), answered=True)
+        return Outcome(JSONResponse(data, result.status, headers=out_headers), answered=True)
 
-    return Response(
+    response = Response(
         content=result.content,
         status_code=result.status,
         media_type=result.content_type or "application/octet-stream",
         headers=out_headers,
     )
+    return Outcome(response, answered=True)

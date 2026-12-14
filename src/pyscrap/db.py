@@ -136,7 +136,7 @@ class Database:
 
 async def add_usage(database: Database, key_id: int) -> None:
     """Add 1 to the usage of the key in the current UTC month."""
-    month = clock.now().strftime("%Y-%m")
+    month = clock.month()
     await database.write(
         lambda conn: conn.execute(
             "INSERT INTO key_usage (key_id, month, count) VALUES (?, ?, 1)"

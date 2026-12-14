@@ -39,9 +39,10 @@ async def setup(body: SetupBody, request: Request) -> Response:
         return problem(400, owner.PASSWORD_LENGTH, "password")
     password_hash = await asyncio.to_thread(owner.hash_password, body.password)
     # Two requests can pass the read above. The write transaction lets only one add the owner.
-    if not await database.write(partial(owner.create, password_hash=password_hash)):
+    epoch = await database.write(partial(owner.create, password_hash=password_hash))
+    if epoch is None:
         return problem(409, OWNER_EXISTS, "token")
     owner.remove_token(data_dir)
     response = Response(status_code=204)
-    auth.start_session(request, response, await database.read(owner.epoch))
+    auth.start_session(request, response, epoch)
     return response

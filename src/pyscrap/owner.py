@@ -18,6 +18,7 @@ from . import clock
 from .config import Settings
 
 TOKEN_LIFE = timedelta(hours=1)
+CREDENTIALS = "SELECT (SELECT password_hash FROM owner), (SELECT value FROM settings WHERE name = 'session_epoch')"  # One statement, so one snapshot.
 MIN_PASSWORD = 12
 MAX_PASSWORD = 1024
 PASSWORD_LENGTH = f"Use a password of {MIN_PASSWORD} to {MAX_PASSWORD} characters."
@@ -73,25 +74,24 @@ def exists(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM owner").fetchone() is not None
 
 
-def create(conn: sqlite3.Connection, password_hash: str) -> bool:
-    """Add the owner in the caller's transaction. Return False when an owner exists."""
+def create(conn: sqlite3.Connection, password_hash: str) -> int | None:
+    """Add the owner in the caller's transaction. Return the epoch, or None when an owner exists."""
     if exists(conn):
-        return False
+        return None
     conn.execute(
         "INSERT INTO owner (id, password_hash, created_at) VALUES (1, ?, ?)",
         (password_hash, clock.iso(clock.now())),
     )
-    return True
+    return epoch(conn)
 
 
-def password_hash(conn: sqlite3.Connection) -> str | None:
-    row = conn.execute("SELECT password_hash FROM owner").fetchone()
-    return row[0] if row else None
+def credentials(conn: sqlite3.Connection) -> tuple[str | None, int]:
+    row = conn.execute(CREDENTIALS).fetchone()
+    return row[0], int(row[1] or 0)
 
 
 def epoch(conn: sqlite3.Connection) -> int:
-    row = conn.execute("SELECT value FROM settings WHERE name = 'session_epoch'").fetchone()
-    return int(row[0]) if row else 0
+    return credentials(conn)[1]
 
 
 def end_sessions(conn: sqlite3.Connection) -> None:

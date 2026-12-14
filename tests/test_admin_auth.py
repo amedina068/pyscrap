@@ -1,5 +1,7 @@
+import asyncio
 import logging
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -99,3 +101,29 @@ def test_admin_answers_have_one_error_shape_and_no_store(app_client, caplog):
     assert app_client.get("/admin/api/nope").json() == {"message": "Not Found", "field": ""}
     assert app_client.get("/admin/api/login").json()["message"] == "Method Not Allowed"
     assert app_client.get("/setup").headers["cache-control"] == "no-store"
+
+
+async def test_10_concurrent_wrong_logins_run_scrypt_5_times(owned, monkeypatch):
+    verify, calls = owner.verify_password, []
+    monkeypatch.setattr(owner, "verify_password", lambda *args: calls.append(1) or verify(*args))
+    transport = httpx.ASGITransport(app=owned.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        tries = [login(client, "wrong password") for _ in range(10)]
+        codes = sorted(answer.status_code for answer in await asyncio.gather(*tries))
+    assert (codes, len(calls)) == ([401] * 5 + [429] * 5, 5)
+
+
+def test_a_login_or_setup_that_overlaps_owner_reset_gets_an_ended_session(app_client, monkeypatch):
+    def wipe(*_):
+        owner.reset(db.connect(settings().db_path))
+
+    body = {"token": owner.new_token(settings().data_dir), "password": PASSWORD}
+    assert app_client.post("/admin/api/setup", json=body, headers=ORIGIN).status_code == 204
+    verify = owner.verify_password
+    monkeypatch.setattr(owner, "verify_password", lambda *args: wipe() or verify(*args))
+    assert login(app_client).status_code == 204
+    assert logout(app_client).status_code == 401
+    monkeypatch.setattr(owner, "remove_token", wipe)
+    body["token"] = owner.new_token(settings().data_dir)
+    assert app_client.post("/admin/api/setup", json=body, headers=ORIGIN).status_code == 204
+    assert logout(app_client).status_code == 401

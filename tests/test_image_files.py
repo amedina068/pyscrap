@@ -1,5 +1,6 @@
 """Static checks of the container files. scripts/image-smoke.sh runs the image itself."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -21,3 +22,21 @@ def test_dockerfile_runs_the_cli_as_a_user_and_never_allows_private_targets():
     assert "PYSCRAP_HOST=0.0.0.0" in text
     assert "PYSCRAP_DATA_DIR=/data" in text
     assert "HEALTHCHECK --start-period" in text
+
+
+@pytest.mark.parametrize("name", ["docker-compose.yml", "docker-compose.image.yml"])
+def test_compose_binds_to_localhost_and_waits_30s_on_stop(name):
+    text = (ROOT / name).read_text()
+    assert '"127.0.0.1:8080:8080"' in text
+    assert '"8080:8080"' not in text
+    assert "stop_grace_period: 30s" in text
+
+
+def test_install_dry_run_prints_the_localhost_bind():
+    result = subprocess.run(
+        [ROOT / "install.sh", "--dry-run", "--non-interactive"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "-p 127.0.0.1:8080:8080" in result.stdout

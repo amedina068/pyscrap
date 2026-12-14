@@ -1,0 +1,21 @@
+{
+  "list-plain": {"status": 200, "json": {"items": [
+    {"href": "/p/1", "title": "One", "tag": null, "price": null}, {"href": "/p/2", "title": "Two", "tag": null, "price": null}]}},
+  "list-plain-href": {"status": 200, "json": {"items": ["/p/1", "/p/2"]}},
+  "json-forward-headers": {"status": 200, "text_contains": "<h1>Hello fixture</h1>",
+    "forwarded": {"user-agent": "compat-client/1.0", "accept": "application/json"}},
+  "list-plain-filter": {"status": 200, "json": {"links": ["/p/1", "/p/2"]}},
+  "detail-plain-proxy": {"status": 200, "json": {
+    "title": "Hello fixture", "links": ["One", "Two"], "intro": "A page for tests.", "style": "/style.css", "date": null}},
+  "detail-plain-attr": {"status": 200, "json": {"title": "Hello fixture", "first": "One"}},
+  "detail-plain": {"status": 200, "json": {"title": "Hello fixture", "intro": "A page for tests."}},
+  "file-plain": {"status": 200, "length": 256, "headers": {"content-type": "application/octet-stream"}},
+  "json-plain": {"status": 200, "text_contains": "<h1>Hello fixture</h1>", "headers": {"spb-resolved-url": "{target}/html?format=json"}},
+  "file-query": {"status": 200, "length": 256, "headers": {"spb-resolved-url": "{target}/binary?release=01/15/2026"}},
+  "detail-plain-timeout": {"status": 200, "json": {"title": "Hello fixture"}},
+  "list-js-wait-for": {"status": 200, "json": {"links": [{"href": "/p/1"}, {"href": "/p/2"}]}},
+  "detail-js-wait-for": {"status": 200, "json": {"title": "Hello fixture"}},
+  "detail-js": {"status": 200, "json": {"title": "Hello fixture", "name": "A page for tests."}},
+  "list-js-filter": {"status": 200, "json": {"links": ["/p/1", "/p/2"]}},
+  "detail-js-wait": {"status": 200, "json": {"late": "late"}}
+}

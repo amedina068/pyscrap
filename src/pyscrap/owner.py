@@ -1,0 +1,101 @@
+"""The owner of this instance: the setup token and the password hash.
+
+While no owner exists, a setup token in $DATA/.secrets/setup_token lets one person
+set the password. The file is the only copy, so a token from a second process works.
+"""
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import sqlite3
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from . import clock
+from .config import Settings
+
+TOKEN_LIFE = timedelta(hours=1)
+MIN_PASSWORD = 12
+MAX_PASSWORD = 1024
+PASSWORD_LENGTH = f"Use a password of {MIN_PASSWORD} to {MAX_PASSWORD} characters."
+INVALID_LINK = (
+    "This setup link is not valid or was already used."
+    " Restart the container or run pyscrap setup-url."
+)
+
+
+def token_path(data_dir: Path) -> Path:
+    return data_dir / ".secrets" / "setup_token"
+
+
+def new_token(data_dir: Path) -> str:
+    """Write a new token with a 1-hour life (mode 600). It replaces the old token."""
+    path = token_path(data_dir)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    token = secrets.token_urlsafe(32)
+    body = json.dumps({"token": token, "expires_at": clock.iso(clock.now() + TOKEN_LIFE)})
+    tmp = path.with_name(f".setup_token.{os.getpid()}")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as file:
+        file.write(body)
+    tmp.replace(path)
+    return token
+
+
+def token_ok(data_dir: Path, given: str) -> bool:
+    """Read the token file now and compare in constant time. A bad or expired file fails."""
+    try:
+        stored = json.loads(token_path(data_dir).read_text())
+        expires_at, token = datetime.fromisoformat(stored["expires_at"]), stored["token"].encode()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return clock.now() < expires_at and hmac.compare_digest(given.encode(), token)
+
+
+def remove_token(data_dir: Path) -> None:
+    token_path(data_dir).unlink(missing_ok=True)
+
+
+def setup_url(config: Settings, token: str) -> str:
+    host = "localhost" if config.host == "0.0.0.0" else config.host
+    return f"http://{host}:{config.port}/setup?token={token}"
+
+
+def setup_line(url: str) -> str:
+    return f"→ Open {url} (valid for 1 hour, until you set a password)"
+
+
+def exists(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT 1 FROM owner").fetchone() is not None
+
+
+def create(conn: sqlite3.Connection, password_hash: str) -> bool:
+    """Add the owner in the caller's transaction. Return False when an owner exists."""
+    if exists(conn):
+        return False
+    conn.execute(
+        "INSERT INTO owner (id, password_hash, created_at) VALUES (1, ?, ?)",
+        (password_hash, clock.iso(clock.now())),
+    )
+    return True
+
+
+def _b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode()
+
+
+def hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    return f"scrypt$16384$8$1${_b64(salt)}${_b64(digest)}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    _, n, r, p, salt, digest = stored.split("$")
+    salt_raw = base64.b64decode(salt)
+    given = hashlib.scrypt(password.encode(), salt=salt_raw, n=int(n), r=int(r), p=int(p))
+    return hmac.compare_digest(given, base64.b64decode(digest))

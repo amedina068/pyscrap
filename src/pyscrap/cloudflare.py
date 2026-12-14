@@ -24,9 +24,12 @@ import time
 import warnings
 from dataclasses import dataclass
 
+from . import fetch
 from .config import settings
 from .egress import EgressProxy
 from .fetch import (
+    CHALLENGE,
+    TIMEOUT,
     FetchError,
     Result,
     _guard_route,
@@ -34,6 +37,7 @@ from .fetch import (
     fetch_http,
     ms_left,
     page_steps,
+    within,
     wrap_error,
 )
 
@@ -100,9 +104,7 @@ async def _get_browser():
         if _browser is None or not _browser.is_connected():
             from camoufox.async_api import AsyncCamoufox
 
-            # Camoufox runs Playwright init scripts in an isolated world, so the
-            # service_workers="block" option of Playwright has no effect here.
-            # This Firefox setting blocks the service workers.
+            # Playwright's service_workers option has no effect in Camoufox. This setting has.
             prefs: dict[str, object] = {"dom.serviceWorkers.enabled": False}
             if not settings().allow_private:
                 # All traffic goes through the egress proxy, loopback included.
@@ -130,21 +132,16 @@ async def browse(
     wait_ms: int = 0,
     block_resources: bool = False,
 ) -> Result:
-    """Open the URL in Camoufox, wait until the challenge is gone, keep the cookie.
-
-    Every step ends at `deadline` (a time.monotonic value). The deadline also
-    counts the wait for a slot and a cold browser launch. If the deadline
-    passes before the challenge is gone, the error kind is `challenge`.
-    """
+    """Open the URL in Camoufox, pass the challenge, keep the cookie. Each step ends at `deadline`."""
     global _slots
     _slots = _slots or asyncio.Semaphore(settings().stealth_concurrency)
     await assert_public(url)
 
     async with _slots:
-        # Do not launch a browser for a request that has no time left.
-        ms_left(deadline, "challenge")
+        ms_left(deadline, CHALLENGE)
         browser = await _get_browser()
-        page = await browser.new_page(extra_http_headers=headers or None)
+        step = browser.new_page(extra_http_headers=headers or None)
+        page = await within(deadline, CHALLENGE, step)
         context = page.context
         try:
             # The challenge loads its own scripts and styles, so resources
@@ -153,7 +150,7 @@ async def browse(
             cleared = False
             try:
                 response = await page.goto(
-                    url, wait_until="domcontentloaded", timeout=ms_left(deadline, "challenge")
+                    url, wait_until="domcontentloaded", timeout=ms_left(deadline, CHALLENGE)
                 )
                 await _wait_past_challenge(page, deadline)
                 cleared = True
@@ -167,7 +164,7 @@ async def browse(
                 raise
             except Exception as exc:
                 # Until the challenge is gone, a timeout means the challenge did not finish.
-                raise wrap_error(exc, "timeout" if cleared else "challenge") from exc
+                raise wrap_error(exc, TIMEOUT if cleared else CHALLENGE) from exc
 
             await _keep_cookies(context, url, user_agent)
             # After a challenge, `response` is the challenge page. The page
@@ -193,7 +190,7 @@ async def _wait_past_challenge(page, deadline: float) -> None:
             return
         left = deadline - time.monotonic()
         if left <= 0:
-            raise FetchError("the Cloudflare challenge did not finish in time", "challenge")
+            raise FetchError("the Cloudflare challenge did not finish in time", fetch.CHALLENGE)
         await page.wait_for_timeout(min(left, 1) * 1000)
 
 

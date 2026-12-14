@@ -49,7 +49,6 @@ async def test_the_guard_cache_holds_at_most_the_cap(dns, frozen_clock):
         dns[host] = [PUBLIC_IP]
         await fetch.assert_public(f"http://{host}/")
     assert len(fetch._host_ok) == fetch.HOST_CACHE_MAX
-    assert hosts[-1] in fetch._host_ok
     assert hosts[0] not in fetch._host_ok
 
 

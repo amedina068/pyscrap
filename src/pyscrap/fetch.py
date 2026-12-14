@@ -20,32 +20,46 @@ MAX_REDIRECTS = 10
 BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
 
 
+# The outcome kinds (PLAN 12.3). FetchError.kind and request_log.kind use the same words.
+OK, TARGET_ERROR, BLOCKED = "ok", "target_error", "blocked"
+TIMEOUT, CHALLENGE = "timeout", "challenge"
+
+
 class FetchError(Exception):
     """The target could not be read. The API answers 500.
 
-    `kind` is `timeout`, `challenge`, or `fetch`. It selects the error message.
+    `kind` is TIMEOUT, CHALLENGE, or TARGET_ERROR. It selects the error message.
     """
 
-    def __init__(self, message: str, kind: str = "fetch") -> None:
+    def __init__(self, message: str, kind: str = TARGET_ERROR) -> None:
         super().__init__(message)
         self.kind = kind
 
 
-def wrap_error(exc: Exception, timeout_kind: str = "timeout") -> FetchError:
+def wrap_error(exc: Exception, timeout_kind: str = TIMEOUT) -> FetchError:
     """Make a FetchError from a curl_cffi or Playwright error. A timeout gets `timeout_kind`."""
-    kind = timeout_kind if isinstance(exc, CurlTimeout | PlaywrightTimeout) else "fetch"
+    kind = timeout_kind if isinstance(exc, CurlTimeout | PlaywrightTimeout) else TARGET_ERROR
     return FetchError(f"{type(exc).__name__}: {exc}", kind)
 
 
-def ms_left(deadline: float, kind: str = "timeout") -> float:
-    """Return the milliseconds until `deadline` (a time.monotonic value).
-
-    Raise a FetchError of this kind when the deadline has passed.
-    """
+def ms_left(deadline: float, kind: str = TIMEOUT) -> float:
+    """Return the ms until `deadline` (time.monotonic). Raise a FetchError of `kind` after it."""
     left = (deadline - time.monotonic()) * 1000
     if left <= 0:
         raise FetchError("the request deadline passed", kind)
     return left
+
+
+async def within(deadline: float, kind: str, step):
+    """Await a browser step that has no timeout. A page or context that comes too late is closed."""
+    task = asyncio.ensure_future(step)
+    done, _ = await asyncio.wait([task], timeout=ms_left(deadline, kind) / 1000)
+    if not done:
+        task.add_done_callback(
+            lambda t: t.cancelled() or t.exception() or asyncio.ensure_future(t.result().close())
+        )
+        raise FetchError("the request deadline passed", kind)
+    return task.result()
 
 
 class ForbiddenTarget(Exception):
@@ -193,6 +207,7 @@ _browser: Browser | None = None
 _browser_lock = asyncio.Lock()
 _browser_slots: asyncio.Semaphore | None = None
 _egress: "egress.EgressProxy | None" = None
+CONTEXT = {"locale": "en-US", "service_workers": "block"}
 
 
 async def _get_browser() -> Browser:
@@ -233,20 +248,18 @@ async def fetch_browser(
     wait_ms: int,
     block_resources: bool,
 ) -> Result:
-    """Open the URL in Chromium. Every step ends at `deadline` (a time.monotonic value)."""
     global _browser_slots
     _browser_slots = _browser_slots or asyncio.Semaphore(settings().browser_concurrency)
     await assert_public(url)
 
     async with _browser_slots:
         browser = await _get_browser()
-        context = await browser.new_context(
-            locale="en-US", extra_http_headers=headers or None, service_workers="block"
-        )
+        step = browser.new_context(**CONTEXT, extra_http_headers=headers or None)
+        context = await within(deadline, TIMEOUT, step)
         try:
             await context.route("**/*", lambda route: _guard_route(route, block_resources))
             await context.route_web_socket("**/*", guard_web_socket)
-            page = await context.new_page()
+            page = await within(deadline, TIMEOUT, context.new_page())
             try:
                 response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
                 await page_steps(page, deadline, wait_for, wait_ms)

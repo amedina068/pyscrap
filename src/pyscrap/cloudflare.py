@@ -33,7 +33,7 @@ from .fetch import (
     FetchError,
     Result,
     _guard_route,
-    assert_public,
+    check_target,
     fetch_http,
     ms_left,
     page_steps,
@@ -49,6 +49,7 @@ warnings.filterwarnings("ignore", message=".*Canvas and WebGL.*")
 MARKERS = ("Just a moment", "cf-chl", "challenge-platform", "Attention Required! | Cloudflare")
 STEALTH_HOURS = 6
 DEFAULT_COOKIE_LIFE = 1800
+DIRECT = "direct"
 
 
 def is_challenge(result: Result) -> bool:
@@ -64,29 +65,43 @@ class Clearance:
     cookies: dict[str, str]
     user_agent: str
     expires: float
+    proxy: str = DIRECT  # The proxy id that solved the challenge, or "direct".
 
     def covers(self, host: str) -> bool:
         bare = self.domain.lstrip(".")
         return host == bare or host.endswith("." + bare)
 
 
+# A clearance, a stealth mark and a solve lock belong to one exit: a proxy id or DIRECT.
 _clearances: list[Clearance] = []
-_stealth_until: dict[str, float] = {}
-_solve_locks: dict[str, asyncio.Lock] = {}
+_stealth_until: dict[tuple[str, str], float] = {}
+_solve_locks: dict[tuple[str, str], asyncio.Lock] = {}
 
 
-def clearance_for(host: str) -> Clearance | None:
+def _exit(proxy: fetch.Proxy | None) -> str:
+    return str(proxy.id) if proxy else DIRECT
+
+
+def clearance_for(host: str, proxy: fetch.Proxy | None = None) -> Clearance | None:
     now = time.time()
     _clearances[:] = [c for c in _clearances if c.expires > now]
-    return next((c for c in _clearances if c.covers(host)), None)
+    return next((c for c in _clearances if c.proxy == _exit(proxy) and c.covers(host)), None)
 
 
-def is_stealth_host(host: str) -> bool:
-    return _stealth_until.get(host, 0) > time.time()
+def is_stealth_host(host: str, proxy: fetch.Proxy | None = None) -> bool:
+    return _stealth_until.get((host, _exit(proxy)), 0) > time.time()
 
 
-def mark_stealth_host(host: str) -> None:
-    _stealth_until[host] = time.time() + STEALTH_HOURS * 3600
+def mark_stealth_host(host: str, proxy: fetch.Proxy | None = None) -> None:
+    _stealth_until[(host, _exit(proxy))] = time.time() + STEALTH_HOURS * 3600
+
+
+def drop_proxy(proxy_id: int) -> None:
+    """Forget the clearances, stealth marks and solve locks of a proxy that was edited, disabled or deleted."""
+    _clearances[:] = [c for c in _clearances if c.proxy != str(proxy_id)]
+    for keyed in (_stealth_until, _solve_locks):
+        for key in [k for k in keyed if k[1] == str(proxy_id)]:
+            del keyed[key]
 
 
 # --- Camoufox -------------------------------------------------------------------
@@ -135,22 +150,30 @@ async def browse(
     wait_for: str | None = None,
     wait_ms: int = 0,
     block_resources: bool = False,
+    proxy: fetch.Proxy | None = None,
 ) -> Result:
     """Open the URL in Camoufox, pass the challenge, keep the cookie. Each step ends at `deadline`."""
     global _slots
     _slots = _slots or asyncio.Semaphore(settings().stealth_concurrency)
-    await assert_public(url)
+    await check_target(url, proxy)
 
     async with _slots:
         ms_left(deadline, CHALLENGE)
         browser = await _get_browser()
         extra = {"extra_http_headers": headers or None}
-        page = await within(deadline, CHALLENGE, browser.new_page, **extra)
+        if proxy:
+            extra |= {"proxy": proxy.playwright(), "service_workers": "block"}
+        try:
+            page = await within(deadline, CHALLENGE, browser.new_page, **extra)
+        except FetchError:
+            raise
+        except Exception as exc:  # A proxy error text can hold the proxy password.
+            raise wrap_error(exc, CHALLENGE, proxy) from exc
         context = page.context
         try:
             # The challenge loads its own scripts and styles, so resources
             # are blocked only after the challenge is gone.
-            await context.route("**/*", lambda route: _guard_route(route, False))
+            await context.route("**/*", lambda route: _guard_route(route, False, proxy))
             cleared = False
             try:
                 response = await page.goto(
@@ -160,7 +183,7 @@ async def browse(
                 cleared = True
                 if block_resources:
                     await context.unroute("**/*")
-                    await context.route("**/*", lambda route: _guard_route(route, True))
+                    await context.route("**/*", lambda route: _guard_route(route, True, proxy))
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _content(page)
                 user_agent = await _evaluate(page, "navigator.userAgent")
@@ -168,9 +191,9 @@ async def browse(
                 raise
             except Exception as exc:
                 # Until the challenge is gone, a timeout means the challenge did not finish.
-                raise wrap_error(exc, TIMEOUT if cleared else CHALLENGE) from exc
+                raise wrap_error(exc, TIMEOUT if cleared else CHALLENGE, proxy) from exc
 
-            await _keep_cookies(context, url, user_agent)
+            await _keep_cookies(context, url, user_agent, _exit(proxy))
             # After a challenge, `response` is the challenge page. The page
             # that the browser shows now has no status of its own, so it is 200.
             passed = not _looks_like_challenge(html)
@@ -222,7 +245,7 @@ def _looks_like_challenge(html: str) -> bool:
     return any(marker in html[:50000] for marker in MARKERS)
 
 
-async def _keep_cookies(context, url: str, user_agent: str) -> None:
+async def _keep_cookies(context, url: str, user_agent: str, exit_id: str) -> None:
     cookies = await context.cookies(url)
     clearance = next((c for c in cookies if c["name"] == "cf_clearance"), None)
     if clearance is None:
@@ -230,13 +253,15 @@ async def _keep_cookies(context, url: str, user_agent: str) -> None:
     expires = clearance.get("expires", -1)
     if not expires or expires < 0:
         expires = time.time() + DEFAULT_COOKIE_LIFE
-    _clearances[:] = [c for c in _clearances if c.domain != clearance["domain"]]
+    domain = clearance["domain"]
+    _clearances[:] = [c for c in _clearances if (c.domain, c.proxy) != (domain, exit_id)]
     _clearances.append(
         Clearance(
             domain=clearance["domain"],
             cookies={c["name"]: c["value"] for c in cookies},
             user_agent=user_agent,
             expires=expires - 60,
+            proxy=exit_id,
         )
     )
     log.info("kept cf_clearance domain=%s", clearance["domain"])
@@ -245,32 +270,37 @@ async def _keep_cookies(context, url: str, user_agent: str) -> None:
 # --- Entry points for the API --------------------------------------------------------
 
 
-async def fetch_plain(url: str, host: str, headers: dict[str, str], timeout: float) -> Result:
+async def fetch_plain(
+    url: str, host: str, headers: dict[str, str], timeout: float, proxy: fetch.Proxy | None = None
+) -> Result:
     """Plain HTTP, with the kept cookie when there is one. Solve a challenge one time."""
-    result = await _http_with_clearance(url, host, headers, timeout)
+    result = await _http_with_clearance(url, host, headers, timeout, proxy)
     if not is_challenge(result):
         return result
 
-    mark_stealth_host(host)
-    async with _solve_locks.setdefault(host, asyncio.Lock()):
+    mark_stealth_host(host, proxy)
+    async with _solve_locks.setdefault((host, _exit(proxy)), asyncio.Lock()):
         # Another request can have solved the challenge while this one waited.
-        if clearance_for(host) is None:
+        if clearance_for(host, proxy) is None:
             log.info("challenge host=%s, opening Camoufox", host)
-            page = await browse(url, headers, time.monotonic() + timeout)
-            if clearance_for(host) is None:
+            page = await browse(url, headers, time.monotonic() + timeout, proxy=proxy)
+            if clearance_for(host, proxy) is None:
                 # Some targets set no cookie, but the browser can show the page.
                 return page
-    return await _http_with_clearance(url, host, headers, timeout)
+    return await _http_with_clearance(url, host, headers, timeout, proxy)
 
 
 async def _http_with_clearance(
-    url: str, host: str, headers: dict[str, str], timeout: float
+    url: str, host: str, headers: dict[str, str], timeout: float, proxy: fetch.Proxy | None
 ) -> Result:
-    clearance = clearance_for(host)
+    clearance = clearance_for(host, proxy)
     if clearance is None:
-        return await fetch_http(url, headers, timeout)
+        return await fetch_http(url, headers, timeout, proxy=proxy)
     merged = {**headers, "User-Agent": clearance.user_agent}
-    return await fetch_http(url, merged, timeout, cookies=clearance.cookies, impersonate="firefox")
+    cookies = clearance.cookies
+    return await fetch_http(
+        url, merged, timeout, cookies=cookies, impersonate="firefox", proxy=proxy
+    )
 
 
 def reset_state() -> None:

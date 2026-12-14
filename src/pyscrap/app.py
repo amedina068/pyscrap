@@ -57,6 +57,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     # The requests in flight for each database key. One process serves the API.
     app.state.in_flight = Counter()
+    # The failed logins of each client IP, for the login limiter.
+    app.state.login_failures = {}
     app.include_router(router)
     app.include_router(routers.public)
     app.include_router(routers.private)

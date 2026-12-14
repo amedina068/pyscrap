@@ -4,7 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -16,6 +16,10 @@ COOKIE = "pyscrap_session"
 SESSION_LIFE = timedelta(days=7)
 LOG_IN_FIRST = {"message": "Log in first.", "field": ""}
 BAD_ORIGIN = {"message": "The Origin header must match the Host.", "field": ""}
+TOO_MANY = "Too many failed attempts. Try again in 15 minutes."
+MAX_FAILURES = 5
+FAILURE_WINDOW = timedelta(minutes=15)
+MAX_CLIENTS = 10_000
 
 
 def config_of(app: FastAPI) -> Settings:
@@ -29,6 +33,23 @@ async def check_origin(request: Request) -> None:
         netloc = urlsplit(request.headers.get("origin", "")).netloc.lower()
         if not netloc or netloc != request.headers.get("host", "").lower():
             raise HTTPException(403, BAD_ORIGIN)
+
+
+def _recent(failures: dict[str, list[datetime]], ip: str) -> list[datetime]:
+    return [at for at in failures.get(ip, []) if clock.now() - at < FAILURE_WINDOW]
+
+
+def blocked(failures: dict[str, list[datetime]], ip: str) -> bool:
+    return len(_recent(failures, ip)) >= MAX_FAILURES
+
+
+def add_failure(failures: dict[str, list[datetime]], ip: str) -> None:
+    """Record a failed login. At the cap, forget the client with the oldest last failure."""
+    recent = _recent(failures, ip)
+    failures.pop(ip, None)
+    if len(failures) >= MAX_CLIENTS:
+        del failures[next(iter(failures))]
+    failures[ip] = [*recent, clock.now()]
 
 
 def _mac(key: bytes, body: str) -> str:

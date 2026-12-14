@@ -22,11 +22,16 @@ class LoginBody(BaseModel):
 
 @public.post("/login")
 async def login(body: LoginBody, request: Request) -> Response:
+    # uvicorn sets the client from the forwarded headers only for FORWARDED_ALLOW_IPS.
+    ip, failures = request.client.host if request.client else "", request.app.state.login_failures
+    if auth.blocked(failures, ip):
+        return problem(429, auth.TOO_MANY, "")
     database = request.app.state.db
     stored = await database.read(owner.password_hash)
     # The cheap checks come first, so a password of the wrong length never runs scrypt.
     fits = stored is not None and owner.MIN_PASSWORD <= len(body.password) <= owner.MAX_PASSWORD
     if not (fits and await asyncio.to_thread(owner.verify_password, body.password, stored)):
+        auth.add_failure(failures, ip)
         return problem(401, "Wrong password.", "password")
     response = Response(status_code=204)
     auth.start_session(request, response, await database.read(owner.epoch))

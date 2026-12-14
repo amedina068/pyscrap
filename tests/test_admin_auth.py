@@ -2,7 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pyscrap import db, owner
-from pyscrap.admin import routers
+from pyscrap.admin import auth, routers
 from pyscrap.app import create_app
 from pyscrap.config import settings
 
@@ -67,3 +67,20 @@ def test_only_3_routes_are_public_and_a_new_private_route_needs_a_session(monkey
         body = {"token": owner.new_token(settings().data_dir), "password": PASSWORD}
         assert client.post("/admin/api/setup", json=body, headers=ORIGIN).status_code == 204
         assert client.get("/admin/api/dummy").json() == {"ok": True}
+
+
+def test_the_6th_try_after_5_failures_in_15_minutes_gets_429(frozen_clock, owned):
+    for _ in range(5):
+        assert login(owned, "wrong password").status_code == 401
+    too_many = login(owned)
+    assert too_many.status_code == 429
+    assert too_many.json()["message"] == "Too many failed attempts. Try again in 15 minutes."
+    frozen_clock.advance(minutes=15)
+    assert login(owned).status_code == 204
+
+
+def test_the_limiter_keeps_10000_clients():
+    failures = {}
+    for n in range(10_001):
+        auth.add_failure(failures, str(n))
+    assert len(failures) == 10_000 and "0" not in failures

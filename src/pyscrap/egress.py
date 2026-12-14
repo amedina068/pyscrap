@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 from urllib.parse import urlsplit
 
-from . import fetch
+from . import guard
 
 # Tests only: a host in this map connects to the mapped address with no check.
 ALLOW: dict[str, str] = {}
@@ -58,7 +58,7 @@ class EgressProxy:
             if method != "CONNECT" and parts.scheme != "http":
                 raise ValueError(f"the proxy does not accept {target}")
             host = parts.hostname or ""
-            address = ALLOW.get(host) or await fetch.resolve_public(host)
+            address = ALLOW.get(host) or await guard.resolve_public(host)
             up_reader, upstream = await asyncio.open_connection(address, parts.port or 80)
             if method == "CONNECT":
                 writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")

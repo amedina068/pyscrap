@@ -8,7 +8,7 @@ from conftest import TEST_KEY
 from fastapi.testclient import TestClient
 from fixtures.ws_sw.server import LISTENER_HOST, PAGE_HOST, PageServer
 
-from pyscrap import cloudflare, egress, fetch
+from pyscrap import cloudflare, egress, fetch, guard
 from pyscrap.app import create_app
 from pyscrap.config import settings
 
@@ -27,7 +27,7 @@ def dns(monkeypatch) -> dict[str, list[str]]:
             raise socket.gaierror(f"unknown host {host}")
         return answers[host]
 
-    monkeypatch.setattr(fetch, "resolve", resolve)
+    monkeypatch.setattr(guard, "resolve", resolve)
     return answers
 
 

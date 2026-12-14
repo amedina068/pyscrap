@@ -35,10 +35,7 @@ def _camoufox_installed() -> bool:
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    """Skip the browser tests when Chromium or Camoufox is missing.
-
-    It runs after the -m deselection, so it probes only for selected browser tests.
-    """
+    """Skip the browser tests when a browser is missing. It runs after the -m deselection."""
     browser_items = [item for item in items if "browser" in item.keywords]
     if not browser_items:
         return

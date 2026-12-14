@@ -106,3 +106,25 @@ async def test_a_browser_sends_the_request_through_the_proxy(proxy, target, guar
         assert via(target) in proxy.targets
     finally:
         await (fetch.close_browser() if name == "chromium" else cloudflare.close())
+
+
+async def test_a_clearance_belongs_to_the_proxy_that_solved_it(proxy, target, monkeypatch):
+    one, two, host = (
+        fetch.Proxy(1, "http://a:b@127.0.0.1:9"),
+        fetch.Proxy(2, proxy.url),
+        "site.example.com",
+    )
+    seen = cloudflare.Clearance(host, {"cf_clearance": "one"}, "ua", time.time() + 600, proxy="1")
+    cloudflare._clearances.append(seen)
+    solved = []
+
+    async def browse(url, headers, deadline, proxy=None):
+        solved.append(proxy)
+        return "page"
+
+    monkeypatch.setattr(cloudflare, "browse", browse)
+    assert await cloudflare.fetch_plain(via(target, "/challenge"), host, {}, 5, proxy=two) == "page"
+    assert solved == [two] and "Cookie" not in target.requests[0]["headers"]
+    assert cloudflare.is_stealth_host(host, two) and not cloudflare.is_stealth_host(host)
+    cloudflare.drop_proxy(1)
+    assert cloudflare.clearance_for(host, one) is None

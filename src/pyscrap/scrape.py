@@ -58,8 +58,9 @@ async def run_scrape(
         outcome = await _scrape(p, headers)
         return outcome
     except Exception as exc:
-        log.exception("unexpected error js=%s transport=%s", p.render_js, transport)
         message = f"pyscrap failed: {type(exc).__name__}: {exc}"
+        # No traceback: its text can hold a secret that redact() cannot reach.
+        log.error("unexpected error js=%s transport=%s %s", p.render_js, transport, redact(message))
         outcome = _failed(500, message, fetch.TARGET_ERROR, transport)
         return outcome
     finally:

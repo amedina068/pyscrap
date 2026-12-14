@@ -156,14 +156,18 @@ async def test_the_row_hides_secrets(writer):
     assert await logged(writer, "url, error") == [(hidden, error)]
 
 
-async def test_an_error_that_escapes_logs_500_not_499(writer, target, monkeypatch):
-    monkeypatch.setattr(scrape, "extract", lambda *args, **kwargs: 1 / 0)  # not a RuleError
+async def test_an_error_that_escapes_logs_500_not_499(writer, target, monkeypatch, caplog):
+    def broken(*args, **kwargs):  # not a RuleError
+        raise ValueError("at https://example.com/?token=SENTINEL")
+
+    monkeypatch.setattr(scrape, "extract", broken)
     params = {"url": f"{target.url}/html", "extract_rules": '{"t": "h1"}'}
     p = parse_scrape_params({**params, "render_js": "false"})
     outcome = await run_scrape(p, {}, "env:1")
     await requestlog.drain()
     assert outcome.response.status_code == 500
     assert await logged(writer, "status, kind") == [(500, "target_error")]
+    assert "ValueError" in caplog.text and "SENTINEL" not in caplog.text
 
 
 def add_rows(conn, created_at, count):

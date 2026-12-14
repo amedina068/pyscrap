@@ -30,3 +30,13 @@ JS
 else
   echo "ci-local: npm is not installed, so the web checks did not run." >&2
 fi
+
+# The workflows. If actionlint is missing, the other checks still run.
+# A mise shim with no version set is on the PATH but does not run, so try each one.
+if actionlint -version >/dev/null 2>&1; then
+  actionlint
+elif mise exec actionlint@1.7.12 -- actionlint -version >/dev/null 2>&1; then
+  mise exec actionlint@1.7.12 -- actionlint
+else
+  echo "ci-local: actionlint is not installed, so the workflow checks did not run." >&2
+fi

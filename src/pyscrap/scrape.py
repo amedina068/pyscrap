@@ -14,8 +14,13 @@ from .params import ScrapeParams
 log = logging.getLogger("pyscrap")
 
 
+# A scraped page must not run script on the origin of this server.
+SANDBOX = {"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"}
+
+
 def error_response(status: int, message: str) -> JSONResponse:
-    return JSONResponse({"message": message}, status_code=status, headers={"Spb-cost": "0"})
+    headers = {"Spb-cost": "0", **SANDBOX}
+    return JSONResponse({"message": message}, status_code=status, headers=headers)
 
 
 async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
@@ -70,6 +75,7 @@ async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
         "Spb-resolved-url": result.url,
         "Spb-initial-status-code": str(result.status),
         "Spb-cost": "0",
+        **SANDBOX,
     }
 
     if p.rules is not None and 200 <= result.status < 300:

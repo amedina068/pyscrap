@@ -19,7 +19,8 @@ const pages = [
 
 export function App() {
   const path = useRoute()
-  const status = useQuery({ queryKey: ['setup-status'], queryFn: setupStatus })
+  // No background refetch: a failed refetch must not swap the shell for the Retry page.
+  const status = useQuery({ queryKey: ['setup-status'], queryFn: setupStatus, staleTime: Infinity })
   const needsSetup = status.data?.needs_setup
   const target = needsSetup ? '/setup' : ['/', '/setup'].includes(path) ? '/keys' : path
   useEffect(() => {

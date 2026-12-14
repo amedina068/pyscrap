@@ -25,8 +25,8 @@ export async function request<T = void>(
   } catch {
     throw new ApiError(0, 'Cannot reach the server.')
   }
-  if (response.status === 401 && redirect) {
-    navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`)
+  if (response.status === 401 && redirect && location.pathname !== '/login') {
+    navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, true)
   }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))

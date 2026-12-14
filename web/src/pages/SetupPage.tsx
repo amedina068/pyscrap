@@ -26,13 +26,12 @@ export function SetupPage() {
     setTooShort(password.length < 12)
     if (password.length >= 12) save.mutate()
   }
-  const linkError = token ? save.error?.field === 'token' && save.error.message : INVALID_LINK
   const error = tooShort ? 'The password is too short. Use 12 characters or more.' : save.error?.message
   return (
     <main>
       <h1>Set up pyscrap</h1>
-      {linkError ? (
-        <p role="alert">{linkError}</p>
+      {!token || save.error?.field === 'token' ? (
+        <p role="alert">{INVALID_LINK}</p>
       ) : (
         <form onSubmit={submit} noValidate>
           <label htmlFor="password">Owner password</label>

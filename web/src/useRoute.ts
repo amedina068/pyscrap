@@ -20,10 +20,9 @@ export function useRoute(): string {
 
 /** Return next when it is a path on this origin. Else return /keys. */
 export function safeNext(next: string | null): string {
-  if (next?.startsWith('/')) {
-    // The URL parser removes tabs and reads a backslash as a slash, as the browser does.
-    const url = new URL(next, location.origin)
-    if (url.origin === location.origin) return url.pathname + url.search + url.hash
-  }
-  return '/keys'
+  // The parser removes tabs, reads \ as /, and resolves dot segments, as the browser does.
+  const url = URL.parse(next ?? '', location.origin)
+  const path = url ? url.pathname + url.search + url.hash : ''
+  const same = next?.startsWith('/') && url?.origin === location.origin
+  return same && !path.startsWith('//') ? path : '/keys'
 }

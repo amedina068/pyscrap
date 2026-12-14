@@ -30,7 +30,7 @@ test('a used link shows the invalid-link copy', async () => {
   answers([403, { message: 'This setup link is not valid or was already used.', field: 'token' }])
   renderWithClient(<SetupPage />)
   submit('Owner password', 'a'.repeat(12), 'Save password')
-  expect((await screen.findByRole('alert')).textContent).toMatch('not valid')
+  expect((await screen.findByRole('alert')).textContent).toMatch('run pyscrap setup-url')
   expect(screen.queryByLabelText('Owner password')).toBeNull()
 })
 

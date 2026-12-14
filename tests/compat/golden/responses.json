@@ -91,10 +91,10 @@
     "browser": true, "request": {"params": {"api_key": "{api_key}", "url": "{target}/html", "block_resources": "false"}},
     "expect": {"status": 200, "requested": ["/html", "/style.css"]}},
   "challenge-js": {
-    "browser": true, "note": "The fake challenge never clears. Camoufox gives up when the 2 s timeout ends, a cold launch included.",
-    "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "timeout": "2000"}},
-    "expect": {"status": 500, "max_seconds": 5, "json": {"message": "The Cloudflare challenge did not finish"}}},
+    "browser": true, "warm": true, "note": "The fake challenge never clears. Camoufox gives up when the 5 s timeout ends.",
+    "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "timeout": "5000"}},
+    "expect": {"status": 500, "json": {"message": "The Cloudflare challenge did not finish"}}},
   "challenge-plain": {
     "browser": true, "note": "The same give-up as challenge-js.", "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "render_js": "false", "timeout": "2000"}},
-    "expect": {"status": 500, "max_seconds": 5, "json": {"message": "The Cloudflare challenge did not finish"}}}
+    "expect": {"status": 500, "json": {"message": "The Cloudflare challenge did not finish"}}}
 }

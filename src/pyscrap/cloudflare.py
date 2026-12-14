@@ -1,8 +1,8 @@
 """Get past a Cloudflare challenge with Camoufox, then reuse the cookie.
 
-Three targets show a Cloudflare challenge to this machine: ThreeZero,
-files1.comics.org and Hot Toys. Chromium through Playwright or patchright does
-not get past it. Camoufox (a modified Firefox) does, in about 8 seconds.
+Some targets show a Cloudflare managed challenge to a server. Chromium through
+Playwright or patchright does not get past it. Camoufox (a modified Firefox)
+does, in about 8 seconds.
 
 The flow:
 
@@ -26,7 +26,19 @@ from dataclasses import dataclass
 
 from . import fetch
 from .config import settings
-from .fetch import FetchError, Result, _guard_route, assert_public, fetch_http, wrap_error
+from .fetch import (
+    CHALLENGE,
+    TIMEOUT,
+    FetchError,
+    Result,
+    _guard_route,
+    assert_public,
+    fetch_http,
+    ms_left,
+    page_steps,
+    within,
+    wrap_error,
+)
 
 log = logging.getLogger("pyscrap.cloudflare")
 
@@ -90,7 +102,12 @@ async def _get_browser():
         if _browser is None or not _browser.is_connected():
             from camoufox.async_api import AsyncCamoufox
 
-            _camoufox = AsyncCamoufox(headless=True, humanize=True)
+            # Playwright's service_workers option has no effect in Camoufox. This setting has.
+            _camoufox = AsyncCamoufox(
+                headless=True,
+                humanize=True,
+                firefox_user_prefs={"dom.serviceWorkers.enabled": False},
+            )
             _browser = await _camoufox.__aenter__()
         return _browser
 
@@ -105,43 +122,44 @@ async def close() -> None:
 async def browse(
     url: str,
     headers: dict[str, str],
-    timeout: float,
+    deadline: float,
     wait_for: str | None = None,
     wait_ms: int = 0,
     block_resources: bool = False,
 ) -> Result:
-    """Open the URL in Camoufox, wait until the challenge is gone, keep the cookie."""
+    """Open the URL in Camoufox, pass the challenge, keep the cookie. Each step ends at `deadline`."""
     global _slots
     _slots = _slots or asyncio.Semaphore(settings().stealth_concurrency)
     await assert_public(url)
-    # The budget counts the wait for a slot and a cold browser launch.
-    started = time.monotonic()
 
     async with _slots:
+        ms_left(deadline, CHALLENGE)
         browser = await _get_browser()
-        page = await browser.new_page(extra_http_headers=headers or None)
+        extra = {"extra_http_headers": headers or None}
+        page = await within(deadline, CHALLENGE, browser.new_page, **extra)
         context = page.context
         try:
             # The challenge loads its own scripts and styles, so resources
             # are blocked only after the challenge is gone.
             await context.route("**/*", lambda route: _guard_route(route, False))
-            page.set_default_timeout(timeout * 1000)
+            cleared = False
             try:
-                response = await page.goto(url, wait_until="domcontentloaded")
-                await _wait_past_challenge(page, timeout - (time.monotonic() - started))
+                response = await page.goto(
+                    url, wait_until="domcontentloaded", timeout=ms_left(deadline, CHALLENGE)
+                )
+                await _wait_past_challenge(page, deadline)
+                cleared = True
                 if block_resources:
                     await context.unroute("**/*")
                     await context.route("**/*", lambda route: _guard_route(route, True))
-                if wait_for:
-                    await page.wait_for_selector(wait_for, state="attached")
-                if wait_ms:
-                    await page.wait_for_timeout(wait_ms)
+                await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _content(page)
                 user_agent = await _evaluate(page, "navigator.userAgent")
             except FetchError:
                 raise
             except Exception as exc:
-                raise wrap_error(exc) from exc
+                # Until the challenge is gone, a timeout means the challenge did not finish.
+                raise wrap_error(exc, TIMEOUT if cleared else CHALLENGE) from exc
 
             await _keep_cookies(context, url, user_agent)
             # After a challenge, `response` is the challenge page. The page
@@ -159,9 +177,8 @@ async def browse(
             await context.close()
 
 
-async def _wait_past_challenge(page, budget: float) -> None:
+async def _wait_past_challenge(page, deadline: float) -> None:
     # Check the title at least one time, also when the budget is spent.
-    deadline = time.monotonic() + budget
     while True:
         title = await _evaluate(page, "document.title") or ""
         if not any(marker in title for marker in MARKERS):
@@ -230,9 +247,9 @@ async def fetch_plain(url: str, host: str, headers: dict[str, str], timeout: flo
         # Another request can have solved the challenge while this one waited.
         if clearance_for(host) is None:
             log.info("challenge host=%s, opening Camoufox", host)
-            page = await browse(url, headers, timeout)
+            page = await browse(url, headers, time.monotonic() + timeout)
             if clearance_for(host) is None:
-                # No cookie, but the browser can show the page (Hot Toys).
+                # Some targets set no cookie, but the browser can show the page.
                 return page
     return await _http_with_clearance(url, host, headers, timeout)
 

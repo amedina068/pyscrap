@@ -9,9 +9,10 @@ from urllib.parse import urljoin, urlsplit
 
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
-from playwright.async_api import Browser, Playwright, Route, async_playwright
+from playwright.async_api import Browser, Playwright, Route, WebSocketRoute, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
+from . import clock
 from .config import settings
 
 MAX_REDIRECTS = 10
@@ -35,10 +36,31 @@ class FetchError(Exception):
         self.kind = kind
 
 
-def wrap_error(exc: Exception) -> FetchError:
-    """Make a FetchError from a curl_cffi or Playwright error."""
-    kind = TIMEOUT if isinstance(exc, CurlTimeout | PlaywrightTimeout) else TARGET_ERROR
+def wrap_error(exc: Exception, timeout_kind: str = TIMEOUT) -> FetchError:
+    """Make a FetchError from a curl_cffi or Playwright error. A timeout gets `timeout_kind`."""
+    kind = timeout_kind if isinstance(exc, CurlTimeout | PlaywrightTimeout) else TARGET_ERROR
     return FetchError(f"{type(exc).__name__}: {exc}", kind)
+
+
+def ms_left(deadline: float, kind: str = TIMEOUT) -> float:
+    """Return the ms until `deadline` (time.monotonic). Raise a FetchError of `kind` after it."""
+    left = (deadline - time.monotonic()) * 1000
+    if left <= 0:
+        raise FetchError("the request deadline passed", kind)
+    return left
+
+
+async def within(deadline: float, kind: str, step, *args, **kwargs):
+    """Await a browser step that has no timeout. A page or context that comes too late is closed."""
+    timeout = ms_left(deadline, kind) / 1000  # Past the deadline, the step does not start.
+    task = asyncio.ensure_future(step(*args, **kwargs))
+    done, _ = await asyncio.wait([task], timeout=timeout)
+    if not done:
+        task.add_done_callback(
+            lambda t: t.cancelled() or t.exception() or asyncio.ensure_future(t.result().close())
+        )
+        raise FetchError("the request deadline passed", kind)
+    return task.result()
 
 
 class ForbiddenTarget(Exception):
@@ -57,7 +79,10 @@ class Result:
 
 # --- Target guard -----------------------------------------------------------
 
-_host_ok: dict[str, bool] = {}
+# A host answer expires, so a host that rebinds to a private address is checked again.
+HOST_TTL = 60
+HOST_CACHE_MAX = 10_000
+_host_ok: dict[str, tuple[bool, float]] = {}
 
 
 async def assert_public(url: str) -> None:
@@ -75,16 +100,28 @@ async def assert_public(url: str) -> None:
         raise ForbiddenTarget(f"the host {parts.hostname} is not a public address")
 
 
+async def resolve(host: str) -> list[str]:
+    """Return the addresses of a host. Tests replace this function to answer DNS."""
+    infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    return [info[4][0] for info in infos]
+
+
 async def _is_public_host(host: str) -> bool:
-    if host in _host_ok:
-        return _host_ok[host]
+    now = clock.now().timestamp()
+    cached = _host_ok.get(host)
+    if cached and cached[1] > now:
+        return cached[0]
     try:
-        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        addresses = await resolve(host)
     except socket.gaierror:
         # An unknown host fails later as a fetch error, not as a forbidden target.
         return True
-    ok = all(ipaddress.ip_address(info[4][0]).is_global for info in infos)
-    _host_ok[host] = ok
+    ok = all(ipaddress.ip_address(address).is_global for address in addresses)
+    # Insert again at the end, then drop the oldest hosts above the cap.
+    _host_ok.pop(host, None)
+    _host_ok[host] = (ok, now + HOST_TTL)
+    while len(_host_ok) > HOST_CACHE_MAX:
+        del _host_ok[next(iter(_host_ok))]
     return ok
 
 
@@ -158,6 +195,7 @@ _playwright: Playwright | None = None
 _browser: Browser | None = None
 _browser_lock = asyncio.Lock()
 _browser_slots: asyncio.Semaphore | None = None
+CONTEXT = {"locale": "en-US", "service_workers": "block"}
 
 
 async def _get_browser() -> Browser:
@@ -183,7 +221,7 @@ async def close_browser() -> None:
 async def fetch_browser(
     url: str,
     headers: dict[str, str],
-    timeout: float,
+    deadline: float,
     wait_for: str | None,
     wait_ms: int,
     block_resources: bool,
@@ -194,18 +232,18 @@ async def fetch_browser(
 
     async with _browser_slots:
         browser = await _get_browser()
-        context = await browser.new_context(locale="en-US", extra_http_headers=headers or None)
+        options = {**CONTEXT, "extra_http_headers": headers or None}
+        context = await within(deadline, TIMEOUT, browser.new_context, **options)
         try:
             await context.route("**/*", lambda route: _guard_route(route, block_resources))
-            page = await context.new_page()
-            page.set_default_timeout(timeout * 1000)
+            await context.route_web_socket("**/*", guard_web_socket)
+            page = await within(deadline, TIMEOUT, context.new_page)
             try:
-                response = await page.goto(url, wait_until="load")
-                if wait_for:
-                    await page.wait_for_selector(wait_for, state="attached")
-                if wait_ms:
-                    await page.wait_for_timeout(wait_ms)
+                response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
+                await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _settled_content(page)
+            except FetchError:
+                raise
             except Exception as exc:
                 raise wrap_error(exc) from exc
 
@@ -218,6 +256,15 @@ async def fetch_browser(
             )
         finally:
             await context.close()
+
+
+async def page_steps(page, deadline: float, wait_for: str | None, wait_ms: int) -> None:
+    """Run the wait steps after the page loads. Each step ends at `deadline`."""
+    page.set_default_timeout(ms_left(deadline))
+    if wait_for:
+        await page.wait_for_selector(wait_for, state="attached", timeout=ms_left(deadline))
+    if wait_ms:
+        await page.wait_for_timeout(min(wait_ms, ms_left(deadline)))
 
 
 async def _guard_route(route: Route, block_resources: bool) -> None:
@@ -235,6 +282,17 @@ async def _guard_route(route: Route, block_resources: bool) -> None:
         await route.abort()
         return
     await route.continue_()
+
+
+async def guard_web_socket(ws: WebSocketRoute) -> None:
+    """Close a WebSocket to a private address. The HTTP route guard does not see WebSockets."""
+    try:
+        # ws:// becomes http://, and wss:// becomes https://.
+        await assert_public("http" + ws.url.removeprefix("ws"))
+    except ForbiddenTarget:
+        await ws.close()
+        return
+    ws.connect_to_server()
 
 
 async def _settled_content(page) -> str:

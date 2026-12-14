@@ -95,6 +95,7 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
         timeout = min(timeout, p.timeout)
 
     started = time.monotonic()
+    deadline = started + timeout
     await fetch.wait_turn(host)
     page_options = {
         "wait_for": p.wait_for,
@@ -106,14 +107,14 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
         if transport == "http":
             result = await cloudflare.fetch_plain(p.url, host, headers, timeout)
         elif transport == "camoufox":
-            result = await cloudflare.browse(p.url, headers, timeout, **page_options)
+            result = await cloudflare.browse(p.url, headers, deadline, **page_options)
         else:
-            result = await fetch.fetch_browser(p.url, headers, timeout, **page_options)
+            result = await fetch.fetch_browser(p.url, headers, deadline, **page_options)
             if cloudflare.is_challenge(result):
                 log.info("challenge host=%s, opening Camoufox", host)
                 cloudflare.mark_stealth_host(host)
                 transport = "camoufox"
-                result = await cloudflare.browse(p.url, headers, timeout, **page_options)
+                result = await cloudflare.browse(p.url, headers, deadline, **page_options)
     except fetch.ForbiddenTarget as exc:
         return _failed(400, str(exc), fetch.BLOCKED, transport)
     except fetch.FetchError as exc:

@@ -6,23 +6,38 @@ See README.md.
 
 import hmac
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import Response
 
-from . import cloudflare, config, fetch
+from . import cloudflare, config, db, fetch, keyfile
 from .config import Settings
 from .params import ParamError, parse_scrape_params
-from .scrape import error_response, run_scrape
+from .scrape import SANDBOX, error_response, run_scrape
 
 router = APIRouter()
 
 
+def boot(settings: Settings) -> Path:
+    """Create the data dir, run the migrations, and create the secret key. Return the DB path."""
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    path = settings.data_dir / "pyscrap.db"
+    db.migrate(path)
+    keyfile.load_secret_key(settings.data_dir)
+    return path
+
+
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(app: FastAPI):
+    # serve boots first, so that a failure exits with a clear message. Each step is
+    # idempotent. The boot here lets a test client or a bare uvicorn start the app.
+    app.state.db = db.Database(boot(app.state.settings or config.settings()))
     yield
+    # uvicorn stops new requests before this point. The database closes last.
     await fetch.close_browser()
     await cloudflare.close()
+    app.state.db.close()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -32,6 +47,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.include_router(router)
+
+    @app.middleware("http")
+    async def sandbox_api(request: Request, call_next):
+        # This also covers the 404 and 405 answers that never reach run_scrape.
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers.update(SANDBOX)
+        return response
+
     return app
 
 

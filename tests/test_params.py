@@ -44,3 +44,7 @@ def test_route_rejects_an_unsupported_param():
         response = client.get("/api/v1/", params=params)
     assert response.status_code == 400
     assert response.json() == {"message": "screenshot is not supported by this server"}
+
+
+def test_an_unknown_flag_value_is_true():
+    assert parse_scrape_params({"url": URL, "render_js": "xyz"}).render_js is True

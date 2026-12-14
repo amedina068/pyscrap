@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -84,3 +86,16 @@ def test_the_limiter_keeps_10000_clients():
     for n in range(10_001):
         auth.add_failure(failures, str(n))
     assert len(failures) == 10_000 and "0" not in failures
+
+
+def test_admin_answers_have_one_error_shape_and_no_store(app_client, caplog):
+    caplog.set_level(logging.DEBUG)
+    body = {"token": 1, "password": "secret password"}
+    invalid = app_client.post("/admin/api/setup", json=body, headers=ORIGIN)
+    assert invalid.json() == {"message": "Input should be a valid string", "field": "token"}
+    assert invalid.status_code == 422 and "secret password" not in caplog.text + invalid.text
+    assert invalid.headers["cache-control"] == "no-store"
+    assert invalid.headers["referrer-policy"] == "no-referrer"
+    assert app_client.get("/admin/api/nope").json() == {"message": "Not Found", "field": ""}
+    assert app_client.get("/admin/api/login").json()["message"] == "Method Not Allowed"
+    assert app_client.get("/setup").headers["cache-control"] == "no-store"

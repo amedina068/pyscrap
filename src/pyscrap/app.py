@@ -10,9 +10,11 @@ from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
-from fastapi.exception_handlers import http_exception_handler
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
+from starlette.exceptions import HTTPException
 
 from . import cloudflare, db, fetch, keyfile, keys, requestlog
 from .admin import auth, routers
@@ -22,6 +24,7 @@ from .scrape import SANDBOX, error_response, run_scrape
 
 router = APIRouter()
 log = logging.getLogger("pyscrap")
+ADMIN_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
 
 
 def boot(settings: Settings) -> Path:
@@ -65,10 +68,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(HTTPException)
     async def admin_errors(request: Request, exc: HTTPException) -> Response:
-        # The admin routes raise with a {"message", "field"} detail.
-        if isinstance(exc.detail, dict):
-            return JSONResponse(exc.detail, exc.status_code, exc.headers)
-        return await http_exception_handler(request, exc)
+        # Every admin error has one shape: {"message", "field"}.
+        if not request.url.path.startswith("/admin/"):
+            return await http_exception_handler(request, exc)
+        body = exc.detail if isinstance(exc.detail, dict) else {"message": exc.detail, "field": ""}
+        return JSONResponse(body, exc.status_code, exc.headers)
+
+    @app.exception_handler(RequestValidationError)
+    async def admin_invalid(request: Request, exc: RequestValidationError) -> Response:
+        if not request.url.path.startswith("/admin/"):
+            return await request_validation_exception_handler(request, exc)
+        # Only the message and the field name. The pydantic input can hold a password.
+        error = exc.errors()[0]
+        names = [part for part in error["loc"] if isinstance(part, str) and part != "body"]
+        return JSONResponse({"message": error["msg"], "field": names[-1] if names else ""}, 422)
 
     @app.middleware("http")
     async def sandbox_api(request: Request, call_next):
@@ -76,6 +89,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = await call_next(request)
         if request.url.path.startswith("/api/"):
             response.headers.update(SANDBOX)
+        elif request.url.path.startswith(("/admin", "/setup")):
+            response.headers.update(ADMIN_HEADERS)
         return response
 
     return app

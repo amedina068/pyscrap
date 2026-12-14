@@ -6,8 +6,16 @@ Exit codes: 0 success or no change, 1 a check or action failed, 2 bad input, 3 c
 
 import argparse
 import json
+import os
 import sys
+import tempfile
+import time
+from contextlib import suppress
+from pathlib import Path
 
+import uvicorn
+
+from . import db, keyfile
 from .config import settings
 
 
@@ -52,21 +60,58 @@ def emit(command: str, as_json: bool, data: dict, errors: list[dict], code: int 
     return code if errors else 0
 
 
+def write_problem(data_dir: Path) -> dict[str, str] | None:
+    try:
+        with tempfile.TemporaryFile(dir=data_dir):
+            return None
+    except OSError as exc:
+        uid = os.getuid()
+        return error(
+            "data_dir_not_writable",
+            f"pyscrap cannot write to {data_dir}: {exc.strerror}.",
+            f"Give user {uid} write access, for example: sudo chown -R {uid} {data_dir}",
+        )
+
+
+class _ReadyServer(uvicorn.Server):
+    started_at = 0.0
+
+    async def startup(self, sockets=None) -> None:
+        await super().startup(sockets)
+        print(f"✓ pyscrap is ready ({time.monotonic() - self.started_at:.1f}s)", file=sys.stderr)
+
+
 def serve(args: argparse.Namespace) -> int:
     import logging
 
-    import uvicorn
+    from .app import boot
+
+    started_at = time.monotonic()
+    config = settings()
+    with suppress(OSError):
+        config.data_dir.mkdir(parents=True, exist_ok=True)
+    if problem := write_problem(config.data_dir):
+        return emit("serve", args.json, {}, [problem])
+    try:
+        boot(config)
+    except (db.SchemaTooNewError, keyfile.KeyFileError) as exc:
+        return emit("serve", args.json, {}, [error("boot_failed", str(exc))])
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # The access log is off because the query string holds the api_key.
     # pyscrap.app logs one line per request without the key.
-    uvicorn.run(
-        "pyscrap.app:app",
-        host=settings().host,
-        port=settings().port,
-        log_level="info",
-        access_log=False,
+    server = _ReadyServer(
+        uvicorn.Config(
+            "pyscrap.app:app",
+            host=config.host,
+            port=config.port,
+            log_level="info",
+            access_log=False,
+            timeout_graceful_shutdown=15,
+        )
     )
+    server.started_at = started_at
+    server.run()
     return 0
 
 

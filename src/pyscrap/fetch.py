@@ -145,7 +145,9 @@ async def _get_browser() -> Browser:
     async with _browser_lock:
         if _browser is None or not _browser.is_connected():
             _playwright = _playwright or await async_playwright().start()
-            _browser = await _playwright.chromium.launch(executable_path=settings().chromium_path)
+            _browser = await _playwright.chromium.launch(
+                executable_path=settings().chromium_path or None
+            )
         return _browser
 
 

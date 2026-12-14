@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,10 +14,10 @@ class Settings(BaseSettings):
     api_keys: list[str] = Field(default_factory=list)
 
     host: str = "127.0.0.1"
-    port: int = 8790
+    port: int = 8080
 
-    # The Chromium binary for render_js. The system binary avoids a second download.
-    chromium_path: str = "/usr/bin/chromium"
+    # The Chromium binary for render_js. Empty means the Playwright Chromium.
+    chromium_path: str = ""
     browser_concurrency: int = 3
     # Camoufox pages open at one time. Camoufox opens only for a Cloudflare challenge.
     stealth_concurrency: int = 2
@@ -31,6 +32,12 @@ class Settings(BaseSettings):
 
     # Set to true only in tests. It lets the service fetch private addresses.
     allow_private: bool = False
+
+    # The directory for the database and the secrets.
+    data_dir: Path = Path("./data")
+    log_retention_days: int = 14
+    # The URL that the proxy test calls. It must answer with the public IP.
+    proxy_check_url: str = "https://api.ipify.org?format=json"
 
 
 @lru_cache

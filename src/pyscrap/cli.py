@@ -72,15 +72,17 @@ def emit(
 
 
 def write_problem(data_dir: Path) -> dict[str, str] | None:
+    """Test a write in the data dir, or in its nearest parent when the data dir is missing."""
+    folder = next(path for path in (data_dir, *data_dir.parents) if path.exists())
     try:
-        with tempfile.TemporaryFile(dir=data_dir):
+        with tempfile.TemporaryFile(dir=folder):
             return None
     except OSError as exc:
         uid = os.getuid()
         return error(
             "data_dir_not_writable",
-            f"pyscrap cannot write to {data_dir}: {exc.strerror}.",
-            f"Give user {uid} write access, for example: sudo chown -R {uid} {data_dir}",
+            f"pyscrap cannot write to {folder}: {exc.strerror}.",
+            f"Give user {uid} write access, for example: sudo chown -R {uid} {folder}",
         )
 
 
@@ -105,7 +107,7 @@ def serve(args: argparse.Namespace) -> int:
         return emit("serve", args.json, {}, [problem])
     try:
         boot(config)
-    except (db.SchemaTooNewError, keyfile.KeyFileError) as exc:
+    except (db.SchemaTooNewError, keyfile.KeyFileError, sqlite3.Error) as exc:
         return emit("serve", args.json, {}, [error("boot_failed", str(exc))])
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")

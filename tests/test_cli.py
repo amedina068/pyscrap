@@ -1,12 +1,13 @@
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 
 import pytest
 
-from pyscrap import cli
+from pyscrap import cli, db
 
 
 def test_no_subcommand_runs_serve():
@@ -34,3 +35,22 @@ def test_ctrl_c_stops_serve_without_a_traceback(tmp_path):
     server.send_signal(signal.SIGINT)
     rest = server.communicate(timeout=30)[1]
     assert "Traceback" not in rest and server.returncode == 0
+
+
+def test_a_read_only_parent_gets_a_fix_for_the_parent(monkeypatch, tmp_path, capsys):
+    parent = tmp_path / "ro"
+    parent.mkdir(mode=0o500)
+    monkeypatch.setenv("PYSCRAP_DATA_DIR", str(parent / "data"))
+    assert cli.main(["serve", "--json"]) == 1
+    [problem] = json.loads(capsys.readouterr().out)["errors"]
+    assert problem["fix"].endswith(f"chown -R {os.getuid()} {parent}")
+
+
+def test_a_sqlite_error_in_boot_exits_1(monkeypatch, capsys):
+    def broken(path):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(db, "migrate", broken)
+    assert cli.main(["serve", "--json"]) == 1
+    [problem] = json.loads(capsys.readouterr().out)["errors"]
+    assert problem == {"code": "boot_failed", "message": "disk I/O error", "fix": ""}

@@ -24,8 +24,11 @@ import time
 import warnings
 from dataclasses import dataclass
 
+from . import fetch
 from .config import settings
 from .fetch import (
+    CHALLENGE,
+    TIMEOUT,
     FetchError,
     Result,
     _guard_route,
@@ -137,7 +140,7 @@ async def browse(
 
     async with _slots:
         # Do not launch a browser for a request that has no time left.
-        ms_left(deadline, "challenge")
+        ms_left(deadline, CHALLENGE)
         browser = await _get_browser()
         page = await browser.new_page(extra_http_headers=headers or None)
         context = page.context
@@ -148,7 +151,7 @@ async def browse(
             cleared = False
             try:
                 response = await page.goto(
-                    url, wait_until="domcontentloaded", timeout=ms_left(deadline, "challenge")
+                    url, wait_until="domcontentloaded", timeout=ms_left(deadline, CHALLENGE)
                 )
                 await _wait_past_challenge(page, deadline)
                 cleared = True
@@ -162,7 +165,7 @@ async def browse(
                 raise
             except Exception as exc:
                 # Until the challenge is gone, a timeout means the challenge did not finish.
-                raise wrap_error(exc, "timeout" if cleared else "challenge") from exc
+                raise wrap_error(exc, TIMEOUT if cleared else CHALLENGE) from exc
 
             await _keep_cookies(context, url, user_agent)
             # After a challenge, `response` is the challenge page. The page
@@ -188,7 +191,7 @@ async def _wait_past_challenge(page, deadline: float) -> None:
             return
         left = deadline - time.monotonic()
         if left <= 0:
-            raise FetchError("the Cloudflare challenge did not finish in time", "challenge")
+            raise FetchError("the Cloudflare challenge did not finish in time", fetch.CHALLENGE)
         await page.wait_for_timeout(min(left, 1) * 1000)
 
 

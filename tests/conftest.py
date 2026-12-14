@@ -9,10 +9,13 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import uvicorn
+from fastapi.testclient import TestClient
 from fixtures.target import TargetServer
 
 from pyscrap import clock, cloudflare, fetch
+from pyscrap.app import create_app
 from pyscrap.config import Settings, settings
+from pyscrap.db import Database, migrate
 
 TEST_KEY = "test-key"
 
@@ -84,3 +87,21 @@ def live_server():
     server.should_exit = True
     thread.join(timeout=30)
     sock.close()
+
+
+@pytest.fixture
+def database():
+    """A migrated Database in the tmp data dir."""
+    settings().data_dir.mkdir(parents=True, exist_ok=True)
+    path = settings().db_path
+    migrate(path)
+    database = Database(path)
+    yield database
+    database.close()
+
+
+@pytest.fixture
+def app_client():
+    """A test client of a new app with its lifespan. The app database is app.state.db."""
+    with TestClient(create_app()) as client:
+        yield client

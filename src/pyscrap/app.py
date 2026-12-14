@@ -5,24 +5,45 @@ See README.md.
 """
 
 import hmac
+import logging
+from collections import Counter
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import Response
 
-from . import cloudflare, config, fetch
+from . import cloudflare, config, db, fetch, keyfile, keys, requestlog
+from .admin import setup
 from .config import Settings
 from .params import ParamError, parse_scrape_params
-from .scrape import error_response, run_scrape
+from .scrape import SANDBOX, error_response, run_scrape
 
 router = APIRouter()
+log = logging.getLogger("pyscrap")
+
+
+def boot(settings: Settings) -> Path:
+    """Create the data dir, run the migrations, and create the secret key. Return the DB path."""
+    settings.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = settings.db_path
+    db.migrate(path)
+    keyfile.load_secret_key(settings.data_dir)
+    return path
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(app: FastAPI):
+    # serve boots first, so that a failure exits with a clear message. Each step is
+    # idempotent. The boot here lets a test client or a bare uvicorn start the app.
+    app.state.db = db.Database(boot(app.state.settings or config.settings()))
+    requestlog.start(app.state.db)
     yield
+    # uvicorn stops new requests before this point. The database closes last.
     await fetch.close_browser()
     await cloudflare.close()
+    await requestlog.stop(timeout=5)
+    app.state.db.close()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -31,16 +52,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="pyscrap", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
     )
     app.state.settings = settings
+    # The requests in flight for each database key. One process serves the API.
+    app.state.in_flight = Counter()
     app.include_router(router)
+    app.include_router(setup.router)
+
+    @app.middleware("http")
+    async def sandbox_api(request: Request, call_next):
+        # This also covers the 404 and 405 answers that never reach run_scrape.
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers.update(SANDBOX)
+        return response
+
     return app
 
 
-def _authorized(request: Request) -> bool:
+def _request_key(request: Request) -> str:
     # The official client sends the key as a Bearer token. The api_key param wins.
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
-    key = request.query_params.get("api_key") or (token if scheme.lower() == "bearer" else "")
-    keys = (request.app.state.settings or config.settings()).api_keys
-    return bool(key) and any(hmac.compare_digest(key, k) for k in keys)
+    return request.query_params.get("api_key") or (token if scheme.lower() == "bearer" else "")
+
+
+def _env_label(request: Request, key: str) -> str | None:
+    """Return `env:<n>` for the n-th env key (1-based), or None."""
+    env_keys = (request.app.state.settings or config.settings()).api_keys
+    for n, env_key in enumerate(env_keys, 1):
+        # Bytes, because compare_digest refuses a str that is not ASCII.
+        if hmac.compare_digest(key.encode(), env_key.encode()):
+            return f"env:{n}"
+    return None
 
 
 @router.get("/health")
@@ -52,8 +93,17 @@ async def health() -> dict[str, str]:
 @router.get("/api/v1/")
 async def scrape(request: Request) -> Response:
     params = request.query_params
-    if not _authorized(request):
+    key = None
+    # An env key has no limits. Else the key must be in the database and not revoked.
+    if not (token := _request_key(request)):
         return error_response(401, "Invalid api_key")
+    if not (label := _env_label(request, token)):
+        key = await request.app.state.db.read(lambda conn: keys.find(conn, token))
+        if key is None:
+            return error_response(401, "Invalid api_key")
+        if key.monthly_quota is not None and key.used >= key.monthly_quota:
+            return error_response(401, f"Monthly API calls limit reached: {key.monthly_quota}")
+        label = key.name
 
     try:
         p = parse_scrape_params(params)
@@ -68,7 +118,27 @@ async def scrape(request: Request) -> Response:
             for name, value in request.headers.items()
             if name.lower().startswith("spb-")
         }
-    return await run_scrape(p, headers)
+
+    # The slot comes after all validation. No await comes before the try.
+    in_flight = request.app.state.in_flight
+    if key is not None:
+        if key.max_concurrency is not None and in_flight[key.id] >= key.max_concurrency:
+            return error_response(429, "Too many concurrent requests")
+        in_flight[key.id] += 1
+    outcome = None
+    try:
+        outcome = await run_scrape(p, headers, label, key.id if key else None)
+        return outcome.response
+    finally:
+        if key is not None:
+            in_flight[key.id] -= 1
+            # PLAN 12.2: only a target answer counts. The write is awaited, not queued.
+            if outcome is not None and outcome.answered:
+                try:
+                    await db.add_usage(request.app.state.db, key.id)
+                except Exception:
+                    # The caller still gets the target answer. The log has the id, not the key.
+                    log.exception("usage write failed key_id=%s", key.id)
 
 
 # uvicorn serves this app: `pyscrap.app:app`.

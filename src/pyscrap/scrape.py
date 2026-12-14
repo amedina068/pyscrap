@@ -2,14 +2,16 @@
 
 import logging
 import time
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from fastapi.responses import JSONResponse, Response
 
-from . import cloudflare, fetch
+from . import cloudflare, fetch, requestlog
 from .config import settings
 from .extract import RuleError, extract
 from .params import ScrapeParams
+from .redact import redact
 
 log = logging.getLogger("pyscrap")
 
@@ -23,8 +25,69 @@ def error_response(status: int, message: str) -> JSONResponse:
     return JSONResponse({"message": message}, status_code=status, headers=headers)
 
 
-async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
-    """Fetch the target of checked params. `headers` go to the target."""
+@dataclass(frozen=True)
+class Outcome:
+    response: Response
+    answered: bool  # the target sent an answer, with any status. Only then usage counts.
+    kind: str  # one of the kind words in fetch.py
+    transport: str  # http, chromium, or camoufox
+    error: str | None = None
+
+
+def _failed(status: int, message: str, kind: str, transport: str) -> Outcome:
+    return Outcome(error_response(status, message), False, kind, transport, message)
+
+
+def _answered(response: Response, transport: str, error: str | None = None) -> Outcome:
+    kind = fetch.OK if response.status_code < 400 else fetch.TARGET_ERROR
+    return Outcome(response, True, kind, transport, error)
+
+
+async def run_scrape(
+    p: ScrapeParams, headers: dict[str, str], key_label: str, key_id: int | None = None
+) -> Outcome:
+    """Fetch the target of checked params. `headers` go to the target.
+
+    The finally queues one log row on every exit, also on a cancel (PLAN 12.2).
+    """
+    started = time.monotonic()
+    # Only a cancel keeps this outcome. 499 is the status for a request the client closed.
+    transport = _transport(p, urlsplit(p.url).hostname or "")
+    outcome = _failed(499, "The request was cancelled", fetch.TARGET_ERROR, transport)
+    try:
+        outcome = await _scrape(p, headers)
+        return outcome
+    except Exception as exc:
+        message = f"pyscrap failed: {type(exc).__name__}: {exc}"
+        # No traceback: its text can hold a secret that redact() cannot reach.
+        log.error("unexpected error js=%s transport=%s %s", p.render_js, transport, redact(message))
+        outcome = _failed(500, message, fetch.TARGET_ERROR, transport)
+        return outcome
+    finally:
+        requestlog.put(
+            {
+                "key_id": key_id,
+                "key_label": key_label,
+                "url": p.url,
+                "render_js": int(p.render_js),
+                "transport": outcome.transport,
+                "proxy_id": None,
+                "status": outcome.response.status_code,
+                "kind": outcome.kind,
+                "duration_ms": round((time.monotonic() - started) * 1000),
+                "bytes": len(outcome.response.body) if outcome.answered else 0,
+                "error": outcome.error,
+            }
+        )
+
+
+def _transport(p: ScrapeParams, host: str) -> str:
+    if not p.render_js:
+        return "http"
+    return "camoufox" if cloudflare.is_stealth_host(host) else "chromium"
+
+
+async def _scrape(p: ScrapeParams, headers: dict[str, str]) -> Outcome:
     host = urlsplit(p.url).hostname or ""
 
     timeout = settings().timeout
@@ -40,29 +103,29 @@ async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
         "wait_ms": p.wait_ms,
         "block_resources": p.block_resources,
     }
+    transport = _transport(p, host)
     try:
-        if not p.render_js:
+        if transport == "http":
             result = await cloudflare.fetch_plain(p.url, host, headers, timeout)
-        elif cloudflare.is_stealth_host(host):
+        elif transport == "camoufox":
             result = await cloudflare.browse(p.url, headers, deadline, **page_options)
         else:
             result = await fetch.fetch_browser(p.url, headers, deadline, **page_options)
             if cloudflare.is_challenge(result):
                 log.info("challenge host=%s, opening Camoufox", host)
                 cloudflare.mark_stealth_host(host)
+                transport = "camoufox"
                 result = await cloudflare.browse(p.url, headers, deadline, **page_options)
     except fetch.ForbiddenTarget as exc:
-        return error_response(400, str(exc))
+        return _failed(400, str(exc), fetch.BLOCKED, transport)
     except fetch.FetchError as exc:
-        log.warning("fetch failed host=%s js=%s error=%s", host, p.render_js, exc)
-        if exc.kind == "timeout":
-            return error_response(500, f"The target did not answer in {timeout:g} s")
-        if exc.kind == "challenge":
-            return error_response(500, "The Cloudflare challenge did not finish")
-        return error_response(500, f"The target could not be read: {exc}")
-    except Exception as exc:
-        log.exception("unexpected error host=%s js=%s", host, p.render_js)
-        return error_response(500, f"pyscrap failed: {type(exc).__name__}: {exc}")
+        log.warning("fetch failed host=%s js=%s error=%s", host, p.render_js, redact(str(exc)))
+        message = f"The target could not be read: {exc}"
+        if exc.kind == fetch.TIMEOUT:
+            message = f"The target did not answer in {timeout:g} s"
+        if exc.kind == fetch.CHALLENGE:
+            message = "The Cloudflare challenge did not finish"
+        return _failed(500, message, exc.kind, transport)
 
     log.info(
         "host=%s js=%s status=%s bytes=%s %.1fs",
@@ -82,18 +145,18 @@ async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
 
     if p.rules is not None and 200 <= result.status < 300:
         if result.text is None:
-            return error_response(
-                400, "extract_rules needs a text response, and the target sent binary data"
-            )
+            message = "extract_rules needs a text response, and the target sent binary data"
+            return _answered(error_response(400, message), transport, message)
         try:
             data = extract(result.text, p.rules, base_url=result.url)
         except RuleError as exc:
-            return error_response(400, str(exc))
-        return JSONResponse(data, status_code=result.status, headers=out_headers)
+            return _answered(error_response(400, str(exc)), transport, str(exc))
+        return _answered(JSONResponse(data, result.status, headers=out_headers), transport)
 
-    return Response(
+    response = Response(
         content=result.content,
         status_code=result.status,
         media_type=result.content_type or "application/octet-stream",
         headers=out_headers,
     )
+    return _answered(response, transport)

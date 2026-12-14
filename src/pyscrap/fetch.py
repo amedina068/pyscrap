@@ -20,24 +20,29 @@ MAX_REDIRECTS = 10
 BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
 
 
+# The outcome kinds (PLAN 12.3). FetchError.kind and request_log.kind use the same words.
+OK, TARGET_ERROR, BLOCKED = "ok", "target_error", "blocked"
+TIMEOUT, CHALLENGE = "timeout", "challenge"
+
+
 class FetchError(Exception):
     """The target could not be read. The API answers 500.
 
-    `kind` is `timeout`, `challenge`, or `fetch`. It selects the error message.
+    `kind` is TIMEOUT, CHALLENGE, or TARGET_ERROR. It selects the error message.
     """
 
-    def __init__(self, message: str, kind: str = "fetch") -> None:
+    def __init__(self, message: str, kind: str = TARGET_ERROR) -> None:
         super().__init__(message)
         self.kind = kind
 
 
-def wrap_error(exc: Exception, timeout_kind: str = "timeout") -> FetchError:
+def wrap_error(exc: Exception, timeout_kind: str = TIMEOUT) -> FetchError:
     """Make a FetchError from a curl_cffi or Playwright error. A timeout gets `timeout_kind`."""
-    kind = timeout_kind if isinstance(exc, CurlTimeout | PlaywrightTimeout) else "fetch"
+    kind = timeout_kind if isinstance(exc, CurlTimeout | PlaywrightTimeout) else TARGET_ERROR
     return FetchError(f"{type(exc).__name__}: {exc}", kind)
 
 
-def ms_left(deadline: float, kind: str = "timeout") -> float:
+def ms_left(deadline: float, kind: str = TIMEOUT) -> float:
     """Return the milliseconds until `deadline` (a time.monotonic value).
 
     Raise a FetchError of this kind when the deadline has passed.

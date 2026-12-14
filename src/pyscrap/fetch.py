@@ -12,6 +12,7 @@ from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from playwright.async_api import Browser, Playwright, Route, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
+from . import clock
 from .config import settings
 
 MAX_REDIRECTS = 10
@@ -52,7 +53,11 @@ class Result:
 
 # --- Target guard -----------------------------------------------------------
 
-_host_ok: dict[str, bool] = {}
+# A host answer expires, so a host that rebinds to a private address is checked again.
+HOST_TTL = 60
+HOST_CACHE_MAX = 10_000
+# host -> (public, expiry time as a Unix timestamp)
+_host_ok: dict[str, tuple[bool, float]] = {}
 
 
 async def assert_public(url: str) -> None:
@@ -70,16 +75,28 @@ async def assert_public(url: str) -> None:
         raise ForbiddenTarget(f"the host {parts.hostname} is not a public address")
 
 
+async def resolve(host: str) -> list[str]:
+    """Return the addresses of a host. Tests replace this function to answer DNS."""
+    infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    return [info[4][0] for info in infos]
+
+
 async def _is_public_host(host: str) -> bool:
-    if host in _host_ok:
-        return _host_ok[host]
+    now = clock.now().timestamp()
+    cached = _host_ok.get(host)
+    if cached and cached[1] > now:
+        return cached[0]
     try:
-        infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        addresses = await resolve(host)
     except socket.gaierror:
         # An unknown host fails later as a fetch error, not as a forbidden target.
         return True
-    ok = all(ipaddress.ip_address(info[4][0]).is_global for info in infos)
-    _host_ok[host] = ok
+    ok = all(ipaddress.ip_address(address).is_global for address in addresses)
+    # Insert again at the end, then drop the oldest hosts above the cap.
+    _host_ok.pop(host, None)
+    _host_ok[host] = (ok, now + HOST_TTL)
+    while len(_host_ok) > HOST_CACHE_MAX:
+        del _host_ok[next(iter(_host_ok))]
     return ok
 
 

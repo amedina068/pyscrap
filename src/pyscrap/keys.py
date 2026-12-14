@@ -6,11 +6,20 @@ The database stores the sha256 of a key and its first 8 chars, never the key.
 import hashlib
 import secrets
 import sqlite3
+from dataclasses import dataclass
 
 from . import clock
 
 # The hash is not in this list, so no caller can show it.
 COLUMNS = "id, name, prefix, monthly_quota, max_concurrency, created_at, revoked_at, last_used_at"
+
+
+@dataclass(frozen=True)
+class Key:
+    id: int
+    name: str
+    monthly_quota: int | None
+    max_concurrency: int | None
 
 
 def _sha256(key: str) -> str:
@@ -56,3 +65,13 @@ def revoke(conn: sqlite3.Connection, ref: str) -> dict | None:
             (clock.iso(clock.now()), found[0]["id"]),
         )
     return found[0]
+
+
+def find(conn: sqlite3.Connection, key: str) -> Key | None:
+    """Return the key if it exists and is not revoked. Each request reads the database."""
+    row = conn.execute(
+        "SELECT id, name, monthly_quota, max_concurrency FROM api_keys"
+        " WHERE hash = ? AND revoked_at IS NULL",
+        (_sha256(key),),
+    ).fetchone()
+    return Key(*row) if row else None

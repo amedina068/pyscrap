@@ -11,7 +11,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import Response
 
-from . import cloudflare, config, db, fetch, keyfile
+from . import cloudflare, config, db, fetch, keyfile, keys
 from .config import Settings
 from .params import ParamError, parse_scrape_params
 from .scrape import SANDBOX, error_response, run_scrape
@@ -59,12 +59,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-def _authorized(request: Request) -> bool:
+def _request_key(request: Request) -> str:
     # The official client sends the key as a Bearer token. The api_key param wins.
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
-    key = request.query_params.get("api_key") or (token if scheme.lower() == "bearer" else "")
-    keys = (request.app.state.settings or config.settings()).api_keys
-    return bool(key) and any(hmac.compare_digest(key, k) for k in keys)
+    return request.query_params.get("api_key") or (token if scheme.lower() == "bearer" else "")
+
+
+def _is_env_key(request: Request, key: str) -> bool:
+    # Bytes, because compare_digest refuses a str that is not ASCII.
+    env_keys = (request.app.state.settings or config.settings()).api_keys
+    return any(hmac.compare_digest(key.encode(), k.encode()) for k in env_keys)
 
 
 @router.get("/health")
@@ -76,8 +80,13 @@ async def health() -> dict[str, str]:
 @router.get("/api/v1/")
 async def scrape(request: Request) -> Response:
     params = request.query_params
-    if not _authorized(request):
+    # An env key has no limits. Else the key must be in the database and not revoked.
+    if not (token := _request_key(request)):
         return error_response(401, "Invalid api_key")
+    if not _is_env_key(request, token):
+        key = await request.app.state.db.read(lambda conn: keys.find(conn, token))
+        if key is None:
+            return error_response(401, "Invalid api_key")
 
     try:
         p = parse_scrape_params(params)

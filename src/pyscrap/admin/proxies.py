@@ -1,7 +1,4 @@
-"""The proxies API: list, add, edit, delete, and the connection test (PLAN 4.6).
-
-No answer holds the proxy URL or its password. Each row has only `display`.
-"""
+"""The proxies API and the connection test (PLAN 4.6). Answers show `display`, never the URL."""
 
 import ipaddress
 import json
@@ -19,10 +16,7 @@ from . import auth
 router = APIRouter()
 CHECK_TIMEOUT = 15.0
 AUTH_FAILED = "Proxy authentication failed"
-SAVE_CHECK = (
-    "UPDATE proxies SET last_check_at = ?, last_check_ok = ?, last_check_error = ?,"
-    " last_exit_ip = ? WHERE id = ?"
-)
+SAVE_CHECK = "UPDATE proxies SET last_check_at = ?, last_check_ok = ?, last_check_error = ?, last_exit_ip = ? WHERE id = ?"
 
 
 class ProxyBody(BaseModel):
@@ -85,9 +79,8 @@ async def test(proxy_id: int, request: Request) -> dict:
     """Fetch proxy_check_url through the proxy. Store and return the result, never the body."""
     database = request.app.state.db
     sql = "SELECT url_encrypted FROM proxies WHERE id = ?"
-    if (
-        found := await database.read(lambda conn: conn.execute(sql, (proxy_id,)).fetchone())
-    ) is None:
+    found = await database.read(lambda conn: conn.execute(sql, (proxy_id,)).fetchone())
+    if found is None:
         raise _missing(proxy_id)
     if (url := proxies._decrypt(proxies._fernet(database.path.parent), found[0])) is None:
         raise HTTPException(409, proxies.UNREADABLE)

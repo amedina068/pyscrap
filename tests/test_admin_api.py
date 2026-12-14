@@ -34,12 +34,12 @@ def test_keys_show_the_prefix_and_usage_never_the_hash(admin):
     listed = admin.get("/admin/api/keys")
     assert key not in listed.text and hashlib.sha256(key.encode()).hexdigest() not in listed.text
     [row] = listed.json()
-    assert (row["prefix"], row["used"], row["monthly_quota"], row["revoked_at"]) == (
+    assert [row[k] for k in ("prefix", "used", "monthly_quota", "revoked_at")] == [
         key[:8],
         1,
         100,
         None,
-    )
+    ]
     assert admin.post(f"/admin/api/keys/{key_id}/revoke").status_code == 204
     assert admin.get("/admin/api/keys").json()[0]["revoked_at"] is not None
     missing = admin.post("/admin/api/keys/99/revoke")
@@ -81,11 +81,7 @@ def test_proxy_answers_show_display_and_never_the_password(admin, forward_proxy)
     assert added.json()["display"] == f"http://proxyuser:***@127.0.0.1:{forward_proxy.port}"
     path = f"/admin/api/proxies/{added.json()['id']}"
     edited = admin.put(path, json={"label": "b", "country": "US", "enabled": False})
-    assert (edited.json()["label"], edited.json()["country"], edited.json()["enabled"]) == (
-        "b",
-        "us",
-        False,
-    )
+    assert [edited.json()[k] for k in ("label", "country", "enabled")] == ["b", "us", False]
     bad = admin.post("/admin/api/proxies", json={"label": "c", "url": f"ftp://u:{PASSWORD}@h"})
     assert (bad.status_code, bad.json()["field"]) == (400, "url")
     listed = admin.get("/admin/api/proxies")

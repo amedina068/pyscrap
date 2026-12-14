@@ -19,7 +19,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import clock, db, keyfile, keys
+from . import clock, db, keyfile, keys, owner
 from .config import Settings, settings
 
 
@@ -54,6 +54,8 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("key:list", parents=[common], help="list the API keys")
     revoke = commands.add_parser("key:revoke", parents=[common], help="revoke an API key")
     revoke.add_argument("ref", help="the id or the prefix of the key")
+    commands.add_parser("setup-url", parents=[common], help="print a new setup URL")
+    commands.add_parser("install", parents=[common], help="prepare this install for an owner")
     return parser
 
 
@@ -101,10 +103,23 @@ def write_problem(data_dir: Path) -> dict[str, str] | None:
 
 class _ReadyServer(uvicorn.Server):
     started_at = 0.0
+    failed = False
 
     async def startup(self, sockets=None) -> None:
         await super().startup(sockets)
+        database = db.Database(settings().db_path)
+        try:
+            url = await database.write(new_setup_url)
+        except (OSError, sqlite3.Error) as exc:
+            print(f"✗ pyscrap cannot write the setup token: {exc}", file=sys.stderr)
+            self.should_exit = self.failed = True
+            return
+        finally:
+            database.close()
         print(f"✓ pyscrap is ready ({time.monotonic() - self.started_at:.1f}s)", file=sys.stderr)
+        # The setup line is the last startup line. No other line prints the token.
+        if url:
+            print(owner.setup_line(url), file=sys.stderr)
 
 
 def boot_problem(config: Settings) -> dict[str, str] | None:
@@ -112,13 +127,17 @@ def boot_problem(config: Settings) -> dict[str, str] | None:
     from .app import boot
 
     with suppress(OSError):
-        config.data_dir.mkdir(parents=True, exist_ok=True)
+        config.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     if problem := write_problem(config.data_dir):
         return problem
     try:
         boot(config)
     except (db.SchemaTooNewError, keyfile.KeyFileError, sqlite3.Error) as exc:
         return error("boot_failed", str(exc))
+    except OSError as exc:
+        uid = os.getuid()
+        fix = f"Give user {uid} access, for example: sudo chown -R {uid} {config.data_dir}"
+        return error("boot_failed", str(exc), fix)
     return None
 
 
@@ -147,7 +166,7 @@ def serve(args: argparse.Namespace) -> int:
     # uvicorn shuts down on Ctrl+C, then raises the signal again. uvicorn.run catches it too.
     with suppress(KeyboardInterrupt):
         server.run()
-    return 0
+    return 1 if server.failed else 0
 
 
 def read_db(path: Path) -> dict:
@@ -229,6 +248,8 @@ LAUNCHERS = {
 
 def launch_problem(name: str, config: Settings) -> dict[str, str] | None:
     launch, fix = LAUNCHERS[name]
+    if name == "chromium" and config.chromium_path:
+        fix = f"Set PYSCRAP_CHROMIUM_PATH={config.chromium_path} to a Chromium binary, or unset it."
     try:
         asyncio.run(asyncio.wait_for(launch(config), 60))
     except Exception as exc:
@@ -247,7 +268,7 @@ def doctor(args: argparse.Namespace) -> int:
     errors = []
     if args.fix:
         try:
-            config.data_dir.mkdir(parents=True, exist_ok=True)
+            config.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             keyfile.load_secret_key(config.data_dir)
         except (OSError, keyfile.KeyFileError) as exc:
             errors.append(error("fix_failed", str(exc)))
@@ -298,7 +319,8 @@ def key_revoke(args: argparse.Namespace) -> int:
     try:
         key, problem = in_db(lambda conn: keys.revoke(conn, args.ref))
     except keys.UnknownKey:
-        problem = error("unknown_key", f"No key has the id or prefix {args.ref}.", see)
+        # Only 8 chars, because a user can paste a full key here.
+        problem = error("unknown_key", f"No key has the id or prefix {args.ref[:8]}.", see)
         return emit(args.command, args.json, {}, [problem], 2)
     except keys.AmbiguousKey:
         message = f"More than one key has the prefix {args.ref}. Revoke the key by its id."
@@ -311,6 +333,35 @@ def key_revoke(args: argparse.Namespace) -> int:
     return emit(args.command, args.json, key, [], text=f"Revoked key {key['id']} ({key['name']}).")
 
 
+def new_setup_url(conn: sqlite3.Connection) -> str | None:
+    """Write a new setup token while no owner exists. Return its URL, or None."""
+    if owner.exists(conn):
+        return None
+    return owner.setup_url(settings(), owner.new_token(settings().data_dir))
+
+
+def setup_url(args: argparse.Namespace) -> int:
+    url, problem = in_db(new_setup_url)
+    if problem:
+        return emit(args.command, args.json, {}, [problem])
+    if url is None:
+        fix = "Run pyscrap owner:reset to remove the owner."
+        problem = error("owner_exists", "This instance already has an owner.", fix)
+        return emit(args.command, args.json, {}, [problem], 3)
+    return emit(args.command, args.json, {"setup_url": url}, [], text=url)
+
+
+def install(args: argparse.Namespace) -> int:
+    """Boot the data dir. Without an owner, print a new setup URL. Running it again is safe."""
+    url, problem = in_db(new_setup_url)
+    if problem:
+        return emit(args.command, args.json, {}, [problem])
+    if url is None:
+        return emit(args.command, args.json, {"status": "exists"}, [], text="An owner exists.")
+    data = {"status": "needs_setup", "setup_url": url}
+    return emit(args.command, args.json, data, [], text=owner.setup_line(url))
+
+
 COMMANDS = {
     "serve": serve,
     "status": status,
@@ -318,6 +369,8 @@ COMMANDS = {
     "key:create": key_create,
     "key:list": key_list,
     "key:revoke": key_revoke,
+    "setup-url": setup_url,
+    "install": install,
 }
 
 

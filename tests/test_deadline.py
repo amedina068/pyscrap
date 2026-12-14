@@ -1,0 +1,53 @@
+"""One request deadline covers the Chromium attempt and the Camoufox fallback."""
+
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from conftest import TEST_KEY
+from fastapi.testclient import TestClient
+from fixtures.target import CHALLENGE
+
+from pyscrap.app import create_app
+
+
+class SlowChallenge(BaseHTTPRequestHandler):
+    """Wait 2 s, then send a challenge. Other paths answer 404 at once."""
+
+    def do_GET(self) -> None:
+        if self.path == "/":
+            time.sleep(2)
+            self.send_response(403)
+            body = CHALLENGE
+        else:
+            self.send_response(404)
+            body = b""
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args) -> None:
+        pass
+
+
+@pytest.fixture
+def slow_challenge():
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), SlowChallenge)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}/"
+    httpd.shutdown()
+    httpd.server_close()
+
+
+@pytest.mark.browser
+def test_a_challenge_fallback_ends_at_the_request_deadline(slow_challenge):
+    params = {"api_key": TEST_KEY, "url": slow_challenge, "timeout": "3000"}
+    with TestClient(create_app()) as client:
+        started = time.monotonic()
+        response = client.get("/api/v1/", params=params)
+        took = time.monotonic() - started
+    assert response.status_code == 500
+    assert took <= 5, f"the request took {took:.1f} s"

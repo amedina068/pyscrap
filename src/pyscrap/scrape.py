@@ -32,6 +32,8 @@ async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
         timeout = min(timeout, p.timeout)
 
     started = time.monotonic()
+    # One deadline for the whole request, also when Chromium falls back to Camoufox.
+    deadline = started + timeout
     await fetch.wait_turn(host)
     page_options = {
         "wait_for": p.wait_for,
@@ -42,13 +44,13 @@ async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
         if not p.render_js:
             result = await cloudflare.fetch_plain(p.url, host, headers, timeout)
         elif cloudflare.is_stealth_host(host):
-            result = await cloudflare.browse(p.url, headers, timeout, **page_options)
+            result = await cloudflare.browse(p.url, headers, deadline, **page_options)
         else:
-            result = await fetch.fetch_browser(p.url, headers, timeout, **page_options)
+            result = await fetch.fetch_browser(p.url, headers, deadline, **page_options)
             if cloudflare.is_challenge(result):
                 log.info("challenge host=%s, opening Camoufox", host)
                 cloudflare.mark_stealth_host(host)
-                result = await cloudflare.browse(p.url, headers, timeout, **page_options)
+                result = await cloudflare.browse(p.url, headers, deadline, **page_options)
     except fetch.ForbiddenTarget as exc:
         return error_response(400, str(exc))
     except fetch.FetchError as exc:

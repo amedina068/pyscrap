@@ -37,6 +37,17 @@ def wrap_error(exc: Exception) -> FetchError:
     return FetchError(f"{type(exc).__name__}: {exc}", kind)
 
 
+def ms_left(deadline: float, kind: str = "timeout") -> float:
+    """Return the milliseconds until `deadline` (a time.monotonic value).
+
+    Raise a FetchError of this kind when the deadline has passed.
+    """
+    left = (deadline - time.monotonic()) * 1000
+    if left <= 0:
+        raise FetchError("the request deadline passed", kind)
+    return left
+
+
 class ForbiddenTarget(Exception):
     """The target URL is not allowed. The API answers 400."""
 
@@ -195,11 +206,12 @@ async def close_browser() -> None:
 async def fetch_browser(
     url: str,
     headers: dict[str, str],
-    timeout: float,
+    deadline: float,
     wait_for: str | None,
     wait_ms: int,
     block_resources: bool,
 ) -> Result:
+    """Open the URL in Chromium. Every step ends at `deadline` (a time.monotonic value)."""
     global _browser_slots
     _browser_slots = _browser_slots or asyncio.Semaphore(settings().browser_concurrency)
     await assert_public(url)
@@ -210,14 +222,18 @@ async def fetch_browser(
         try:
             await context.route("**/*", lambda route: _guard_route(route, block_resources))
             page = await context.new_page()
-            page.set_default_timeout(timeout * 1000)
             try:
+                page.set_default_timeout(ms_left(deadline))
                 response = await page.goto(url, wait_until="load")
                 if wait_for:
-                    await page.wait_for_selector(wait_for, state="attached")
+                    await page.wait_for_selector(
+                        wait_for, state="attached", timeout=ms_left(deadline)
+                    )
                 if wait_ms:
-                    await page.wait_for_timeout(wait_ms)
+                    await page.wait_for_timeout(min(wait_ms, ms_left(deadline)))
                 html = await _settled_content(page)
+            except FetchError:
+                raise
             except Exception as exc:
                 raise wrap_error(exc) from exc
 

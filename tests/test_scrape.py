@@ -10,7 +10,7 @@ from pyscrap.scrape import run_scrape
 
 async def test_run_scrape_reads_the_target(target):
     params = parse_scrape_params({"url": f"{target.url}/html", "render_js": "false"})
-    response = (await run_scrape(params, {"X-Test": "one"}, "env:1")).response
+    response = (await run_scrape(params, {"X-Test": "one"}, "env:1", database=None)).response
     assert response.status_code == 200
     assert b"<h1>Hello fixture</h1>" in response.body
     assert target.requests[-1]["headers"]["X-Test"] == "one"

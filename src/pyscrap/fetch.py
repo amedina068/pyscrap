@@ -31,6 +31,8 @@ BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
 # The outcome kinds (PLAN 12.3). FetchError.kind and request_log.kind use the same words.
 OK, TARGET_ERROR, BLOCKED = "ok", "target_error", "blocked"
 TIMEOUT, CHALLENGE = "timeout", "challenge"
+# The pool cannot serve the scrape: no proxy matches, or a proxy cannot be decrypted.
+PROXY_ERROR = "proxy_error"
 
 
 class FetchError(Exception):

@@ -136,7 +136,7 @@ def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch
 
 async def test_a_cancelled_scrape_writes_one_row(writer, target):
     p = parse_scrape_params({"url": f"{target.url}/hold", "render_js": "false"})
-    task = asyncio.create_task(run_scrape(p, {}, "env:1"))
+    task = asyncio.create_task(run_scrape(p, {}, "env:1", database=None))
     while not target.requests:
         await asyncio.sleep(0.01)
     task.cancel()
@@ -163,7 +163,7 @@ async def test_an_error_that_escapes_logs_500_not_499(writer, target, monkeypatc
     monkeypatch.setattr(scrape, "extract", broken)
     params = {"url": f"{target.url}/html", "extract_rules": '{"t": "h1"}'}
     p = parse_scrape_params({**params, "render_js": "false"})
-    outcome = await run_scrape(p, {}, "env:1")
+    outcome = await run_scrape(p, {}, "env:1", database=None)
     await requestlog.drain()
     assert outcome.response.status_code == 500
     assert await logged(writer, "status, kind") == [(500, "target_error")]

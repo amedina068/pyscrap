@@ -87,3 +87,16 @@ async def test_http_then_camoufox_then_http_share_one_deadline(monkeypatch):
     started = time.monotonic()
     await cloudflare.fetch_plain("http://example.com/", "example.com", {}, 2)
     assert time.monotonic() - started < 2
+
+
+async def test_a_deadline_between_redirects_is_a_timeout(target, monkeypatch):
+    check = fetch.check_target
+
+    async def slow_check(url, proxy):
+        await asyncio.sleep(0.3)
+        return await check(url, proxy)
+
+    monkeypatch.setattr(fetch, "check_target", slow_check)
+    with pytest.raises(fetch.FetchError) as error:
+        await fetch.fetch_http(target.url + "/redirect?to=/html", {}, 0.5)
+    assert error.value.kind == fetch.TIMEOUT

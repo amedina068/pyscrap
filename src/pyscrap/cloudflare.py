@@ -136,13 +136,13 @@ async def _get_browser():
 
 async def close() -> None:
     global _camoufox, _browser, _egress
+    # Hold the lock for the whole close, as fetch.close_browser does.
     async with _browser_lock:
-        pass  # A launch that still runs ends first, so its browser is closed below.
-    if _egress is not None:  # First, so an error in the browser close cannot leak it.
-        await _egress.close()
-    if _camoufox is not None:
-        await _camoufox.__aexit__(None, None, None)
-    _camoufox = _browser = _egress = None
+        if _egress is not None:  # First, so an error in the browser close cannot leak it.
+            await _egress.close()
+        if _camoufox is not None:
+            await _camoufox.__aexit__(None, None, None)
+        _camoufox = _browser = _egress = None
 
 
 async def browse(

@@ -5,6 +5,7 @@ import socket
 
 import pytest
 from conftest import TEST_KEY
+from curl_cffi import CurlOpt
 from fastapi.testclient import TestClient
 from fixtures.ws_sw.server import LISTENER_HOST, PAGE_HOST, PageServer
 
@@ -84,6 +85,11 @@ async def test_curl_connects_to_the_address_that_the_guard_checked(dns, target, 
     with pytest.raises(fetch.FetchError):
         await fetch.fetch_http(f"http://rebind.localhost:{port}/html", {}, 5)
     assert target.requests == []
+
+
+def test_curl_gets_every_checked_address():
+    pin = fetch._pin("http://h.example.com:8080/", [PUBLIC_IP, "2001:4860::8888"])
+    assert pin == {CurlOpt.RESOLVE: [f"h.example.com:8080:{PUBLIC_IP},[2001:4860::8888]"]}
 
 
 async def test_the_guard_cache_holds_at_most_the_cap(dns, frozen_clock):

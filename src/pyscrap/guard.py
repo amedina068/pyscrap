@@ -55,13 +55,19 @@ async def resolve(host: str) -> list[str]:
     return [info[4][0] for info in infos]
 
 
+async def public_addresses(host: str) -> list[str]:
+    """Return the checked addresses of the host, or [] for an unknown host. Refuse a private host."""
+    addresses = await _lookup(host)
+    if addresses and not is_global(addresses):
+        raise ForbiddenTarget(f"the host {host} is not a public address")
+    return addresses
+
+
 async def resolve_public(host: str) -> str:
     """Return a checked public address of the host. Refuse a private or unknown host."""
-    addresses = await _lookup(host)
+    addresses = await public_addresses(host)
     if not addresses:
         raise ForbiddenTarget(f"the host {host} has no address")
-    if not is_global(addresses):
-        raise ForbiddenTarget(f"the host {host} is not a public address")
     return addresses[0]
 
 

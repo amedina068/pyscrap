@@ -73,11 +73,13 @@ async def test_curl_sends_the_request_through_the_proxy(proxy, target, guarded):
     assert (result.status, proxy.hits) == (200, 1)
 
 
-async def test_an_unknown_host_is_forbidden_with_a_proxy(proxy, guarded):
-    # B-002: the proxy resolves the name, maybe to an address in its own network.
-    with pytest.raises(fetch.ForbiddenTarget):
-        await fetch.fetch_http("http://lan.example.com/", {}, 5, proxy=fetch.Proxy(1, proxy.url))
-    assert proxy.hits == 0
+@pytest.mark.parametrize("with_proxy", [False, True])
+async def test_an_unknown_host_is_a_fetch_error(proxy, guarded, with_proxy):
+    # A 500, as in a browser. B-002: the proxy must not resolve a name that the guard did not check.
+    user_proxy = fetch.Proxy(1, proxy.url) if with_proxy else None
+    with pytest.raises(fetch.FetchError) as error:
+        await fetch.fetch_http("http://lan.example.com/", {}, 5, proxy=user_proxy)
+    assert error.value.kind == fetch.TARGET_ERROR and proxy.hits == 0
 
 
 @pytest.mark.parametrize("password, plain", [("pw-S3CRET", "pw-S3CRET"), ("p%40ss", "p@ss")])

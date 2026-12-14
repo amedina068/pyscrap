@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import Response
 
-from . import cloudflare, config, db, fetch, keyfile, keys
+from . import cloudflare, config, db, fetch, keyfile, keys, requestlog
 from .config import Settings
 from .params import ParamError, parse_scrape_params
 from .scrape import SANDBOX, error_response, run_scrape
@@ -36,10 +36,12 @@ async def lifespan(app: FastAPI):
     # serve boots first, so that a failure exits with a clear message. Each step is
     # idempotent. The boot here lets a test client or a bare uvicorn start the app.
     app.state.db = db.Database(boot(app.state.settings or config.settings()))
+    requestlog.start(app.state.db)
     yield
     # uvicorn stops new requests before this point. The database closes last.
     await fetch.close_browser()
     await cloudflare.close()
+    await requestlog.stop(timeout=5)
     app.state.db.close()
 
 

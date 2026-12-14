@@ -6,6 +6,7 @@ Exit codes: 0 success or no change, 1 a check or action failed, 2 bad input, 3 c
 
 import argparse
 import asyncio
+import errno
 import json
 import os
 import sqlite3
@@ -95,10 +96,11 @@ def write_problem(data_dir: Path) -> dict[str, str] | None:
             return None
     except OSError as exc:
         uid = os.getuid()
+        fix = f"Give user {uid} write access, for example: sudo chown -R {uid} {folder}"
+        if exc.errno == errno.EROFS:
+            fix = f"Mount {folder} read-write."
         return error(
-            "data_dir_not_writable",
-            f"pyscrap cannot write to {folder}: {exc.strerror}.",
-            f"Give user {uid} write access, for example: sudo chown -R {uid} {folder}",
+            "data_dir_not_writable", f"pyscrap cannot write to {folder}: {exc.strerror}.", fix
         )
 
 

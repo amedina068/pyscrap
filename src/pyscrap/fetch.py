@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import unquote, urljoin, urlsplit
 
+from curl_cffi import CurlOpt
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from playwright.async_api import Browser, Playwright, Route, WebSocketRoute, async_playwright
@@ -17,6 +18,7 @@ from .guard import (  # noqa: F401 (re-exports)
     ForbiddenTarget,
     _host_ok,
     assert_public,
+    public_addresses,
     resolve,
     resolve_public,
 )
@@ -76,11 +78,20 @@ def wrap_error(
     return FetchError(proxy.hide(message) if proxy else message, kind)
 
 
-async def check_target(url: str, proxy: Proxy | None) -> None:
-    """Run the guard. With a proxy, the proxy resolves the name, so an unknown name is forbidden."""
+async def check_target(url: str, proxy: Proxy | None) -> list[str]:
+    """Run the guard. Return the checked addresses, or [] when the guard is off.
+
+    A host with no address is a fetch error (500), so a proxy never resolves a name
+    that the guard did not check (B-002). A private address is a ForbiddenTarget (400).
+    """
     await assert_public(url)
-    if proxy and not settings().allow_private:
-        await resolve_public(urlsplit(url).hostname or "")
+    if settings().allow_private:
+        return []
+    host = urlsplit(url).hostname or ""
+    addresses = await public_addresses(host)
+    if not addresses:
+        raise FetchError(f"the host {host} has no address")
+    return addresses
 
 
 def ms_left(deadline: float, kind: str = TIMEOUT) -> float:
@@ -100,6 +111,17 @@ async def within(deadline: float, kind: str, step, *args, **kwargs):
         task.add_done_callback(
             lambda t: t.cancelled() or t.exception() or asyncio.ensure_future(t.result().close())
         )
+        raise FetchError("the request deadline passed", kind)
+    return task.result()
+
+
+async def ready(deadline: float, kind: str, get_browser):
+    """Wait for the shared browser until `deadline`. A late cold launch goes on for the next request."""
+    timeout = ms_left(deadline, kind) / 1000
+    task = asyncio.ensure_future(get_browser())
+    done, _ = await asyncio.wait([task], timeout=timeout)
+    if not done:
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
         raise FetchError("the request deadline passed", kind)
     return task.result()
 
@@ -146,15 +168,19 @@ async def fetch_http(
     global _http_slots
     _http_slots = _http_slots or asyncio.Semaphore(settings().http_concurrency)
 
+    deadline = time.monotonic() + timeout  # One deadline for all the redirects.
     async with _http_slots, AsyncSession(impersonate=impersonate, cookies=cookies) as session:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
-            await check_target(current, proxy)
+            addresses = await check_target(current, proxy)
+            # With a proxy, the proxy resolves the name, so there is no pin.
+            session.curl_options = _pin(current, [] if proxy else addresses)
+            left = ms_left(deadline) / 1000  # Before the try, so it stays a timeout.
             try:
                 response = await session.get(
                     current,
                     headers=headers,
-                    timeout=timeout,
+                    timeout=left,
                     allow_redirects=False,
                     proxy=proxy.url if proxy else None,
                 )
@@ -176,6 +202,17 @@ async def fetch_http(
                 headers=dict(response.headers),
             )
         raise FetchError(f"more than {MAX_REDIRECTS} redirects")
+
+
+def _pin(url: str, addresses: list[str]) -> dict:
+    """Make curl connect only to the checked addresses, so a second DNS answer has no effect."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if not addresses or addresses == [host]:
+        return {}  # The guard is off, or the host is an IP address.
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    ips = ",".join(f"[{a}]" if ":" in a else a for a in addresses)
+    return {CurlOpt.RESOLVE: [f"{host}:{port}:{ips}"]}
 
 
 def _is_text(content_type: str) -> bool:
@@ -215,13 +252,16 @@ async def _get_browser() -> Browser:
 
 async def close_browser() -> None:
     global _playwright, _browser, _egress
-    if _egress is not None:  # First, so an error in the browser close cannot leak it.
-        await _egress.close()
-    if _browser is not None:
-        await _browser.close()
-    if _playwright is not None:
-        await _playwright.stop()
-    _browser = _playwright = _egress = None
+    # Hold the lock for the whole close. A launch that still runs ends first, and no
+    # new launch can start with the closed egress proxy.
+    async with _browser_lock:
+        if _egress is not None:  # First, so an error in the browser close cannot leak it.
+            await _egress.close()
+        if _browser is not None:
+            await _browser.close()
+        if _playwright is not None:
+            await _playwright.stop()
+        _browser = _playwright = _egress = None
 
 
 async def fetch_browser(
@@ -238,7 +278,7 @@ async def fetch_browser(
     await check_target(url, proxy)
 
     async with _browser_slots:
-        browser = await _get_browser()
+        browser = await ready(deadline, TIMEOUT, _get_browser)
         options = {**CONTEXT, "extra_http_headers": headers or None}
         if proxy:
             options["proxy"] = proxy.playwright()
@@ -292,7 +332,7 @@ async def _guard_route(route: Route, block_resources: bool, proxy: Proxy | None 
         return
     try:
         await check_target(request.url, proxy)
-    except ForbiddenTarget:
+    except (ForbiddenTarget, FetchError):
         await route.abort()
         return
     await route.continue_()
@@ -303,7 +343,7 @@ async def guard_web_socket(ws: WebSocketRoute, proxy: Proxy | None = None) -> No
     try:
         # ws:// becomes http://, and wss:// becomes https://.
         await check_target("http" + ws.url.removeprefix("ws"), proxy)
-    except ForbiddenTarget:
+    except (ForbiddenTarget, FetchError):
         await ws.close()
         return
     ws.connect_to_server()

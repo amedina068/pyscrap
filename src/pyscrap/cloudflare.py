@@ -136,11 +136,13 @@ async def _get_browser():
 
 async def close() -> None:
     global _camoufox, _browser, _egress
-    if _egress is not None:  # First, so an error in the browser close cannot leak it.
-        await _egress.close()
-    if _camoufox is not None:
-        await _camoufox.__aexit__(None, None, None)
-    _camoufox = _browser = _egress = None
+    # Hold the lock for the whole close, as fetch.close_browser does.
+    async with _browser_lock:
+        if _egress is not None:  # First, so an error in the browser close cannot leak it.
+            await _egress.close()
+        if _camoufox is not None:
+            await _camoufox.__aexit__(None, None, None)
+        _camoufox = _browser = _egress = None
 
 
 async def browse(
@@ -158,8 +160,7 @@ async def browse(
     await check_target(url, proxy)
 
     async with _slots:
-        ms_left(deadline, CHALLENGE)
-        browser = await _get_browser()
+        browser = await fetch.ready(deadline, CHALLENGE, _get_browser)
         extra = {"extra_http_headers": headers or None}
         if proxy:
             extra |= {"proxy": proxy.playwright(), "service_workers": "block"}
@@ -273,8 +274,12 @@ async def _keep_cookies(context, url: str, user_agent: str, exit_id: str) -> Non
 async def fetch_plain(
     url: str, host: str, headers: dict[str, str], timeout: float, proxy: fetch.Proxy | None = None
 ) -> Result:
-    """Plain HTTP, with the kept cookie when there is one. Solve a challenge one time."""
-    result = await _http_with_clearance(url, host, headers, timeout, proxy)
+    """Plain HTTP, with the kept cookie when there is one. Solve a challenge one time.
+
+    One deadline covers the first HTTP request, the Camoufox solve and the second HTTP request.
+    """
+    deadline = time.monotonic() + timeout
+    result = await _http_with_clearance(url, host, headers, deadline, proxy)
     if not is_challenge(result):
         return result
 
@@ -283,16 +288,17 @@ async def fetch_plain(
         # Another request can have solved the challenge while this one waited.
         if clearance_for(host, proxy) is None:
             log.info("challenge host=%s, opening Camoufox", host)
-            page = await browse(url, headers, time.monotonic() + timeout, proxy=proxy)
+            page = await browse(url, headers, deadline, proxy=proxy)
             if clearance_for(host, proxy) is None:
                 # Some targets set no cookie, but the browser can show the page.
                 return page
-    return await _http_with_clearance(url, host, headers, timeout, proxy)
+    return await _http_with_clearance(url, host, headers, deadline, proxy)
 
 
 async def _http_with_clearance(
-    url: str, host: str, headers: dict[str, str], timeout: float, proxy: fetch.Proxy | None
+    url: str, host: str, headers: dict[str, str], deadline: float, proxy: fetch.Proxy | None
 ) -> Result:
+    timeout = ms_left(deadline) / 1000
     clearance = clearance_for(host, proxy)
     if clearance is None:
         return await fetch_http(url, headers, timeout, proxy=proxy)

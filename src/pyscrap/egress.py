@@ -37,9 +37,11 @@ class EgressProxy:
         }
 
     async def close(self) -> None:
-        self._server.close()
-        self._server.close_clients()
-        await self._server.wait_closed()
+        """Close the proxy. An error here must not stop the close of the browser."""
+        with contextlib.suppress(Exception):
+            self._server.close()
+            self._server.close_clients()
+            await self._server.wait_closed()
 
     async def _handle(self, reader, writer) -> None:
         upstream = None

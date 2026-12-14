@@ -19,8 +19,8 @@ class ForbiddenTarget(Exception):
     """The target URL is not allowed. The API answers 400."""
 
 
-# IPv4-compatible and NAT64 addresses hold an IPv4 address in their last 32 bits.
-EMBEDS_IPV4 = [ipaddress.ip_network("::/96"), ipaddress.ip_network("64:ff9b::/96")]
+# IPv4-compatible, SIIT and NAT64 addresses hold an IPv4 address in their last 32 bits.
+EMBEDS_IPV4 = [ipaddress.ip_network(n) for n in ("::/96", "::ffff:0:0:0/96", "64:ff9b::/96")]
 
 
 def _public(address: str) -> bool:
@@ -29,7 +29,8 @@ def _public(address: str) -> bool:
         ip = ipaddress.IPv4Address(ip.packed[12:])
     elif ip.version == 6:
         ip = ip.sixtofour or ip.ipv4_mapped or ip
-    return ip.is_global
+    site_local = ip.version == 6 and ip.is_site_local
+    return ip.is_global and not ip.is_multicast and not site_local
 
 
 def is_global(addresses: list[str]) -> bool:

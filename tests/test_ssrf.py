@@ -46,7 +46,8 @@ async def test_a_rebound_host_is_forbidden_after_the_ttl(dns, frozen_clock):
 @pytest.mark.parametrize(
     "address, public",
     [(PUBLIC_IP, True), ("64:ff9b::5db8:d822", True), ("2002:5db8:d822::", True)]
-    + [(a, False) for a in ("::127.0.0.1", "64:ff9b::a00:1", "2002:a00:1::", "::ffff:10.0.0.1")],
+    + [(a, False) for a in ("::127.0.0.1", "64:ff9b::a00:1", "2002:a00:1::", "::ffff:10.0.0.1")]
+    + [(a, False) for a in ("::ffff:0:a00:1", "fec0::1", "ff0e::1", "239.1.2.3")],
 )
 async def test_resolve_public_checks_the_ipv4_inside_ipv6(dns, address, public):
     dns["host.example.com"] = [address]

@@ -8,7 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 from fixtures.forward_proxy import ForwardProxy
 
-from pyscrap import db, owner, proxies
+from pyscrap import db, owner, proxies, requestlog
+from pyscrap.admin import log
 from pyscrap.admin import proxies as proxies_api
 from pyscrap.config import settings
 
@@ -114,3 +115,51 @@ def test_a_proxy_test_stores_ok_the_exit_ip_or_a_reason(
     assert PASSWORD not in tested.text
     [row] = admin.get("/admin/api/proxies").json()
     assert (row["last_check_ok"], row["last_exit_ip"], row["last_check_error"]) == result
+
+
+ROW = {
+    "created_at": "2026-01-15T12:00:00Z",
+    "key_id": None,
+    "key_label": "env:1",
+    "host": "example.com",
+}
+ROW |= {"url": "https://example.com/", "render_js": 0, "transport": "http", "proxy_id": None}
+ROW |= {"status": 200, "kind": "ok", "duration_ms": 5, "bytes": 10, "error": None}
+
+
+def test_log_pages_have_no_duplicate_when_rows_arrive_and_filters_work(admin):
+    conn = db.connect(settings().db_path)
+
+    def add(n: int, **changes) -> None:
+        conn.executemany(
+            requestlog.INSERT, [[{**ROW, **changes}[c] for c in requestlog.COLUMNS]] * n
+        )
+
+    add(60)
+    first = admin.get("/admin/api/log").json()
+    add(5)
+    second = admin.get("/admin/api/log", params={"before": first["next_before"]}).json()
+    assert [r["id"] for r in first["rows"] + second["rows"]] == list(range(60, 0, -1))
+    assert second["next_before"] is None
+    add(1, key_label="playground", host="a.example.com", status=500, kind="target_error")
+    for params in ({"label": "playground"}, {"host": "a.example.com"}, {"errors": 1}):
+        assert [r["id"] for r in admin.get("/admin/api/log", params=params).json()["rows"]] == [66]
+    admin.post("/admin/api/keys", json={"name": "crawler"})
+    assert admin.get("/admin/api/log/labels").json() == ["crawler", "env:1", "playground"]
+
+
+SEARCH = "SEARCH request_log USING INDEX "
+
+
+@pytest.mark.parametrize(
+    "filters, plan",
+    [
+        ({"errors": True}, "SCAN request_log USING INDEX request_log_err"),
+        ({"label": "a", "host": "b"}, SEARCH + "request_log_host (host=?)"),
+        ({"label": "a", "errors": True}, SEARCH + "request_log_label (key_label=?)"),
+    ],
+)
+def test_the_log_sql_uses_the_pinned_index(database, filters, plan):
+    sql, args = log.query(**filters)
+    conn = db.connect(database.path)
+    assert [row[3] for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}", args)] == [plan]

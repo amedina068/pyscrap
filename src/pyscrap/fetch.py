@@ -50,10 +50,11 @@ def ms_left(deadline: float, kind: str = TIMEOUT) -> float:
     return left
 
 
-async def within(deadline: float, kind: str, step):
+async def within(deadline: float, kind: str, step, *args, **kwargs):
     """Await a browser step that has no timeout. A page or context that comes too late is closed."""
-    task = asyncio.ensure_future(step)
-    done, _ = await asyncio.wait([task], timeout=ms_left(deadline, kind) / 1000)
+    timeout = ms_left(deadline, kind) / 1000  # Past the deadline, the step does not start.
+    task = asyncio.ensure_future(step(*args, **kwargs))
+    done, _ = await asyncio.wait([task], timeout=timeout)
     if not done:
         task.add_done_callback(
             lambda t: t.cancelled() or t.exception() or asyncio.ensure_future(t.result().close())
@@ -81,7 +82,6 @@ class Result:
 # A host answer expires, so a host that rebinds to a private address is checked again.
 HOST_TTL = 60
 HOST_CACHE_MAX = 10_000
-# host -> (public, expiry time as a Unix timestamp)
 _host_ok: dict[str, tuple[bool, float]] = {}
 
 
@@ -232,12 +232,12 @@ async def fetch_browser(
 
     async with _browser_slots:
         browser = await _get_browser()
-        step = browser.new_context(**CONTEXT, extra_http_headers=headers or None)
-        context = await within(deadline, TIMEOUT, step)
+        options = {**CONTEXT, "extra_http_headers": headers or None}
+        context = await within(deadline, TIMEOUT, browser.new_context, **options)
         try:
             await context.route("**/*", lambda route: _guard_route(route, block_resources))
             await context.route_web_socket("**/*", guard_web_socket)
-            page = await within(deadline, TIMEOUT, context.new_page())
+            page = await within(deadline, TIMEOUT, context.new_page)
             try:
                 response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
                 await page_steps(page, deadline, wait_for, wait_ms)

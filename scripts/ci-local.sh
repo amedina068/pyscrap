@@ -30,3 +30,36 @@ JS
 else
   echo "ci-local: npm is not installed, so the web checks did not run." >&2
 fi
+
+# A missing tool stops the gate in CI. On a developer machine, it only gives a note.
+missing() {
+  echo "ci-local: $1 is missing, so the $2 checks did not run." >&2
+  [[ "${CI:-}" != true ]]
+}
+
+# Without a binary, run the tool in its pinned container with no network.
+in_container() {
+  docker run --rm --network none -v "$PWD:/mnt:ro" -w /mnt "$@"
+}
+SHELLCHECK_IMAGE=koalaman/shellcheck:v0.11.0@sha256:61862eba1fcf09a484ebcc6feea46f1782532571a34ed51fedf90dd25f925a8d
+ACTIONLINT_IMAGE=rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
+scripts=(install.sh scripts/*.sh)
+if command -v shellcheck >/dev/null; then
+  shellcheck "${scripts[@]}"
+elif docker info >/dev/null 2>&1; then
+  in_container "$SHELLCHECK_IMAGE" "${scripts[@]}"
+else
+  missing shellcheck shell
+fi
+
+# A mise shim with no version set is on the PATH but does not run, so try each one.
+if actionlint -version >/dev/null 2>&1; then
+  actionlint
+elif mise exec actionlint@1.7.12 -- actionlint -version >/dev/null 2>&1; then
+  mise exec actionlint@1.7.12 -- actionlint
+elif docker info >/dev/null 2>&1; then
+  in_container "$ACTIONLINT_IMAGE"
+else
+  missing actionlint workflow
+fi

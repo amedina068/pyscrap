@@ -19,7 +19,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import clock, db, keyfile
+from . import clock, db, keyfile, keys
 from .config import Settings, settings
 
 
@@ -32,6 +32,12 @@ class _Parser(argparse.ArgumentParser):
         raise BadInput(message)
 
 
+def positive(value: str) -> int:
+    if not value.isdigit() or int(value) < 1:
+        raise argparse.ArgumentTypeError(f"{value} is not a number of 1 or more")
+    return int(value)
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="print one JSON object on stdout")
@@ -41,6 +47,13 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("status", parents=[common], help="show the state of this install")
     doctor = commands.add_parser("doctor", parents=[common], help="check this install")
     doctor.add_argument("--fix", action="store_true", help="create the data dir and secrets")
+    create = commands.add_parser("key:create", parents=[common], help="create an API key")
+    create.add_argument("--name", required=True)
+    create.add_argument("--quota", type=positive, help="requests in one UTC month")
+    create.add_argument("--concurrency", type=positive, help="requests in flight at one time")
+    commands.add_parser("key:list", parents=[common], help="list the API keys")
+    revoke = commands.add_parser("key:revoke", parents=[common], help="revoke an API key")
+    revoke.add_argument("ref", help="the id or the prefix of the key")
     return parser
 
 
@@ -94,21 +107,28 @@ class _ReadyServer(uvicorn.Server):
         print(f"✓ pyscrap is ready ({time.monotonic() - self.started_at:.1f}s)", file=sys.stderr)
 
 
-def serve(args: argparse.Namespace) -> int:
-    import logging
-
+def boot_problem(config: Settings) -> dict[str, str] | None:
+    """Run the boot steps of serve. Return the first problem, or None."""
     from .app import boot
 
-    started_at = time.monotonic()
-    config = settings()
     with suppress(OSError):
         config.data_dir.mkdir(parents=True, exist_ok=True)
     if problem := write_problem(config.data_dir):
-        return emit("serve", args.json, {}, [problem])
+        return problem
     try:
         boot(config)
     except (db.SchemaTooNewError, keyfile.KeyFileError, sqlite3.Error) as exc:
-        return emit("serve", args.json, {}, [error("boot_failed", str(exc))])
+        return error("boot_failed", str(exc))
+    return None
+
+
+def serve(args: argparse.Namespace) -> int:
+    import logging
+
+    started_at = time.monotonic()
+    config = settings()
+    if problem := boot_problem(config):
+        return emit("serve", args.json, {}, [problem])
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # The access log is off because the query string holds the api_key.
@@ -249,7 +269,61 @@ def doctor(args: argparse.Namespace) -> int:
     return emit("doctor", args.json, {"checks": checks}, errors, text=text)
 
 
-COMMANDS = {"serve": serve, "status": status, "doctor": doctor}
+def in_db(fn):
+    """Boot, then run fn(conn) in one BEGIN IMMEDIATE transaction. Return (result, problem)."""
+    config = settings()
+    if problem := boot_problem(config):
+        return None, problem
+    database = db.Database(config.data_dir / "pyscrap.db")
+    try:
+        return asyncio.run(database.write(fn)), None
+    finally:
+        database.close()
+
+
+def key_create(args: argparse.Namespace) -> int:
+    key, problem = in_db(lambda conn: keys.create(conn, args.name, args.quota, args.concurrency))
+    if problem:
+        return emit(args.command, args.json, {}, [problem])
+    print("Copy the key now. pyscrap shows it only one time.", file=sys.stderr)
+    return emit(args.command, args.json, key, [], text=key["key"])
+
+
+def key_list(args: argparse.Namespace) -> int:
+    found, problem = in_db(keys.list_keys)
+    found = found or []
+    text = "\n".join(
+        f"{k['id']} {k['prefix']} {k['name']} revoked={k['revoked_at'] or 'no'}" for k in found
+    )
+    return emit(args.command, args.json, {"keys": found}, [problem] if problem else [], text=text)
+
+
+def key_revoke(args: argparse.Namespace) -> int:
+    see = "Run pyscrap key:list to see the ids and prefixes."
+    try:
+        key, problem = in_db(lambda conn: keys.revoke(conn, args.ref))
+    except keys.UnknownKey:
+        problem = error("unknown_key", f"No key has the id or prefix {args.ref}.", see)
+        return emit(args.command, args.json, {}, [problem], 2)
+    except keys.AmbiguousKey:
+        message = f"More than one key has the prefix {args.ref}. Revoke the key by its id."
+        return emit(args.command, args.json, {}, [error("ambiguous_key", message, see)], 2)
+    if problem:
+        return emit(args.command, args.json, {}, [problem])
+    if key["revoked_at"]:
+        message = f"Key {key['id']} was already revoked at {key['revoked_at']}."
+        return emit(args.command, args.json, key, [error("already_revoked", message)], 3)
+    return emit(args.command, args.json, key, [], text=f"Revoked key {key['id']} ({key['name']}).")
+
+
+COMMANDS = {
+    "serve": serve,
+    "status": status,
+    "doctor": doctor,
+    "key:create": key_create,
+    "key:list": key_list,
+    "key:revoke": key_revoke,
+}
 
 
 def main(argv: list[str] | None = None) -> int:

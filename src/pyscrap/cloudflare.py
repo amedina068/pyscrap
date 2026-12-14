@@ -24,6 +24,7 @@ import time
 import warnings
 from dataclasses import dataclass
 
+from . import fetch
 from .config import settings
 from .fetch import FetchError, Result, _guard_route, assert_public, fetch_http, wrap_error
 
@@ -167,7 +168,7 @@ async def _wait_past_challenge(page, budget: float) -> None:
             return
         left = deadline - time.monotonic()
         if left <= 0:
-            raise FetchError("the Cloudflare challenge did not finish in time", "challenge")
+            raise FetchError("the Cloudflare challenge did not finish in time", fetch.CHALLENGE)
         await page.wait_for_timeout(min(left, 1) * 1000)
 
 

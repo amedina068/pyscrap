@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import Response
 
-from . import cloudflare, config, db, fetch, keyfile, keys
+from . import cloudflare, config, db, fetch, keyfile, keys, requestlog
 from .config import Settings
 from .params import ParamError, parse_scrape_params
 from .scrape import SANDBOX, error_response, run_scrape
@@ -36,10 +36,12 @@ async def lifespan(app: FastAPI):
     # serve boots first, so that a failure exits with a clear message. Each step is
     # idempotent. The boot here lets a test client or a bare uvicorn start the app.
     app.state.db = db.Database(boot(app.state.settings or config.settings()))
+    requestlog.start(app.state.db)
     yield
     # uvicorn stops new requests before this point. The database closes last.
     await fetch.close_browser()
     await cloudflare.close()
+    await requestlog.stop(timeout=5)
     app.state.db.close()
 
 
@@ -70,10 +72,14 @@ def _request_key(request: Request) -> str:
     return request.query_params.get("api_key") or (token if scheme.lower() == "bearer" else "")
 
 
-def _is_env_key(request: Request, key: str) -> bool:
-    # Bytes, because compare_digest refuses a str that is not ASCII.
+def _env_label(request: Request, key: str) -> str | None:
+    """Return `env:<n>` for the n-th env key (1-based), or None."""
     env_keys = (request.app.state.settings or config.settings()).api_keys
-    return any(hmac.compare_digest(key.encode(), k.encode()) for k in env_keys)
+    for n, env_key in enumerate(env_keys, 1):
+        # Bytes, because compare_digest refuses a str that is not ASCII.
+        if hmac.compare_digest(key.encode(), env_key.encode()):
+            return f"env:{n}"
+    return None
 
 
 @router.get("/health")
@@ -89,12 +95,13 @@ async def scrape(request: Request) -> Response:
     # An env key has no limits. Else the key must be in the database and not revoked.
     if not (token := _request_key(request)):
         return error_response(401, "Invalid api_key")
-    if not _is_env_key(request, token):
+    if not (label := _env_label(request, token)):
         key = await request.app.state.db.read(lambda conn: keys.find(conn, token))
         if key is None:
             return error_response(401, "Invalid api_key")
         if key.monthly_quota is not None and key.used >= key.monthly_quota:
             return error_response(401, f"Monthly API calls limit reached: {key.monthly_quota}")
+        label = key.name
 
     try:
         p = parse_scrape_params(params)
@@ -118,7 +125,7 @@ async def scrape(request: Request) -> Response:
         in_flight[key.id] += 1
     outcome = None
     try:
-        outcome = await run_scrape(p, headers)
+        outcome = await run_scrape(p, headers, label, key.id if key else None)
         return outcome.response
     finally:
         if key is not None:

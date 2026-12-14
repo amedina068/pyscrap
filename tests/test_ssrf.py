@@ -1,11 +1,14 @@
 """The target guard. These tests run with allow_private=False and answer DNS with a fake resolver."""
 
+import asyncio
+import socket
+
 import pytest
 from conftest import TEST_KEY
 from fastapi.testclient import TestClient
 from fixtures.ws_sw.server import LISTENER_HOST, PAGE_HOST, PageServer
 
-from pyscrap import cloudflare, fetch
+from pyscrap import cloudflare, egress, fetch
 from pyscrap.app import create_app
 from pyscrap.config import settings
 
@@ -20,6 +23,8 @@ def dns(monkeypatch) -> dict[str, list[str]]:
     answers: dict[str, list[str]] = {}
 
     async def resolve(host: str) -> list[str]:
+        if host not in answers:
+            raise socket.gaierror(f"unknown host {host}")
         return answers[host]
 
     monkeypatch.setattr(fetch, "resolve", resolve)
@@ -66,8 +71,31 @@ def pages():
     server.stop()
 
 
-# Known bypasses of the browser guards. The egress proxy of T-078 closes them.
-BYPASS = pytest.mark.xfail(strict=True, reason="known bypass, closed by T-078")
+@pytest.mark.parametrize(
+    "line, answer",
+    [
+        ("GET http://site.example.com:PORT/html", b"HTTP/1.0 200"),
+        ("GET http://lan.example.com:PORT/html", b"HTTP/1.1 403"),
+        ("GET http://missing.example.com:PORT/html", b"HTTP/1.1 403"),
+        ("CONNECT 127.0.0.1:PORT", b"HTTP/1.1 403"),
+    ],
+)
+async def test_the_egress_proxy_connects_only_to_public_hosts(
+    dns, target, monkeypatch, line, answer
+):
+    dns["lan.example.com"] = ["10.0.0.1"]
+    monkeypatch.setattr(egress, "ALLOW", {"site.example.com": "127.0.0.1"})
+    proxy = await egress.EgressProxy.start()
+    try:
+        reader, writer = await asyncio.open_connection("127.0.0.1", proxy.port)
+        port = target.url.rsplit(":", 1)[1]
+        writer.write(f"{line.replace('PORT', port)} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+        assert (await reader.read()).startswith(answer)
+        writer.close()
+    finally:
+        await proxy.close()
+
+
 WORKER_HOSTS = ["", "?h=localhost", "?h=127.0.0.1", "?h=%5B::1%5D"]
 
 
@@ -80,18 +108,20 @@ WORKER_HOSTS = ["", "?h=localhost", "?h=127.0.0.1", "?h=%5B::1%5D"]
         ("chromium", "/ws", PUBLIC_IP, True),
         ("camoufox", "/sw", "127.0.0.1", False),
         ("camoufox", "/ws", PUBLIC_IP, True),
-        *[
-            pytest.param("chromium", "/worker" + h, "127.0.0.1", False, marks=BYPASS)
-            for h in WORKER_HOSTS
-        ],
-        pytest.param("chromium", "/swproto", "127.0.0.1", False, marks=BYPASS),
-        pytest.param("camoufox", "/ws", "127.0.0.1", False, marks=BYPASS),
-        pytest.param("camoufox", "/worker", "127.0.0.1", False, marks=BYPASS),
+        *[("chromium", "/worker" + h, "127.0.0.1", False) for h in WORKER_HOSTS],
+        ("chromium", "/swproto", "127.0.0.1", False),
+        ("camoufox", "/ws", "127.0.0.1", False),
+        ("camoufox", "/worker", "127.0.0.1", False),
     ],
 )
-def test_a_page_cannot_reach_a_private_listener(dns, pages, browser, path, listener_ip, reached):
+def test_a_page_cannot_reach_a_private_listener(
+    dns, pages, monkeypatch, browser, path, listener_ip, reached
+):
     dns[PAGE_HOST] = [PUBLIC_IP]
     dns[LISTENER_HOST] = [listener_ip]
+    # The egress proxy connects these hosts to the fixture server with no check.
+    allow = {PAGE_HOST: "127.0.0.1"} | ({LISTENER_HOST: "127.0.0.1"} if reached else {})
+    monkeypatch.setattr(egress, "ALLOW", allow)
     if browser == "camoufox":
         cloudflare.mark_stealth_host(PAGE_HOST)
     params = {"api_key": TEST_KEY, "url": pages.url + path, "wait": "1500"}
@@ -99,3 +129,5 @@ def test_a_page_cannot_reach_a_private_listener(dns, pages, browser, path, liste
         response = client.get("/api/v1/", params=params)
     assert response.status_code == 200
     assert (pages.hits > 0) is reached
+    # The lifespan closed the browsers and their egress proxies.
+    assert fetch._egress is None and cloudflare._egress is None

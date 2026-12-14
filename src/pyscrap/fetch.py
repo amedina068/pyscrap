@@ -12,7 +12,7 @@ from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from playwright.async_api import Browser, Playwright, Route, WebSocketRoute, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
-from . import clock
+from . import clock, egress
 from .config import settings
 
 MAX_REDIRECTS = 10
@@ -90,6 +90,17 @@ async def resolve(host: str) -> list[str]:
     """Return the addresses of a host. Tests replace this function to answer DNS."""
     infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
     return [info[4][0] for info in infos]
+
+
+async def resolve_public(host: str) -> str:
+    """Return a checked public address of the host. Refuse a private or unknown host."""
+    try:
+        addresses = await resolve(host)
+    except OSError as exc:
+        raise ForbiddenTarget(f"the host {host} has no address") from exc
+    if not addresses or not all(ipaddress.ip_address(a).is_global for a in addresses):
+        raise ForbiddenTarget(f"the host {host} is not a public address")
+    return addresses[0]
 
 
 async def _is_public_host(host: str) -> bool:
@@ -181,26 +192,37 @@ _playwright: Playwright | None = None
 _browser: Browser | None = None
 _browser_lock = asyncio.Lock()
 _browser_slots: asyncio.Semaphore | None = None
+_egress: "egress.EgressProxy | None" = None
 
 
 async def _get_browser() -> Browser:
-    global _playwright, _browser
+    global _playwright, _browser, _egress
     async with _browser_lock:
         if _browser is None or not _browser.is_connected():
+            args = []
+            if not settings().allow_private:
+                # All traffic goes through the egress proxy. <-loopback> includes loopback.
+                _egress = _egress or await egress.EgressProxy.start()
+                args = [
+                    f"--proxy-server=127.0.0.1:{_egress.port}",
+                    "--proxy-bypass-list=<-loopback>",
+                ]
             _playwright = _playwright or await async_playwright().start()
             _browser = await _playwright.chromium.launch(
-                executable_path=settings().chromium_path or None
+                executable_path=settings().chromium_path or None, args=args
             )
         return _browser
 
 
 async def close_browser() -> None:
-    global _playwright, _browser
+    global _playwright, _browser, _egress
     if _browser is not None:
         await _browser.close()
     if _playwright is not None:
         await _playwright.stop()
-    _browser = _playwright = None
+    if _egress is not None:
+        await _egress.close()
+    _browser = _playwright = _egress = None
 
 
 async def fetch_browser(

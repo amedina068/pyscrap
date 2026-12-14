@@ -25,6 +25,7 @@ import warnings
 from dataclasses import dataclass
 
 from .config import settings
+from .egress import EgressProxy
 from .fetch import (
     FetchError,
     Result,
@@ -90,10 +91,11 @@ _camoufox = None
 _browser = None
 _browser_lock = asyncio.Lock()
 _slots: asyncio.Semaphore | None = None
+_egress: EgressProxy | None = None
 
 
 async def _get_browser():
-    global _camoufox, _browser
+    global _camoufox, _browser, _egress
     async with _browser_lock:
         if _browser is None or not _browser.is_connected():
             from camoufox.async_api import AsyncCamoufox
@@ -101,20 +103,23 @@ async def _get_browser():
             # Camoufox runs Playwright init scripts in an isolated world, so the
             # service_workers="block" option of Playwright has no effect here.
             # This Firefox setting blocks the service workers.
-            _camoufox = AsyncCamoufox(
-                headless=True,
-                humanize=True,
-                firefox_user_prefs={"dom.serviceWorkers.enabled": False},
-            )
+            prefs: dict[str, object] = {"dom.serviceWorkers.enabled": False}
+            if not settings().allow_private:
+                # All traffic goes through the egress proxy, loopback included.
+                _egress = _egress or await EgressProxy.start()
+                prefs |= _egress.firefox_prefs()
+            _camoufox = AsyncCamoufox(headless=True, humanize=True, firefox_user_prefs=prefs)
             _browser = await _camoufox.__aenter__()
         return _browser
 
 
 async def close() -> None:
-    global _camoufox, _browser
+    global _camoufox, _browser, _egress
     if _camoufox is not None:
         await _camoufox.__aexit__(None, None, None)
-    _camoufox = _browser = None
+    if _egress is not None:
+        await _egress.close()
+    _camoufox = _browser = _egress = None
 
 
 async def browse(

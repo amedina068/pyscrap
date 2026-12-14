@@ -4,16 +4,15 @@ Only `display` (the URL with the password as ***) leaves this module. The decryp
 URL goes only into the fetch.Proxy that the transports get.
 """
 
-import asyncio
 import sqlite3
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from . import clock, cloudflare, db, fetch, keyfile
-from .config import settings
+from . import clock, cloudflare, fetch, keyfile
 from .db import Database
 
 MAX_URL = 2048
@@ -55,6 +54,7 @@ class ProxyRow:
     error: str | None = None  # UNREADABLE when the secret key cannot decrypt the URL.
 
 
+@cache  # A scrape must not read the key file and run HKDF each time.
 def _fernet(data_dir: Path) -> Fernet:
     return Fernet(keyfile.fernet_key(keyfile.load_secret_key(data_dir)))
 
@@ -70,17 +70,25 @@ def validate(url: str) -> str:
     """Return the URL, or raise ProxyURLError."""
     if len(url) > MAX_URL:
         raise ProxyURLError(f"The proxy URL must have at most {MAX_URL:,} characters")
-    if any(ord(char) < 32 or ord(char) == 127 for char in url):
+    if any(ord(char) < 32 or 127 <= ord(char) < 160 for char in url):
         raise ProxyURLError("The proxy URL must not have control characters")
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError as exc:
+        raise ProxyURLError("The proxy URL is not valid") from exc
     if parts.scheme not in ("http", "https"):
         raise ProxyURLError("The proxy URL must start with http:// or https://")
-    try:
-        parts.port  # noqa: B018 (raises on a bad port)
-    except ValueError as exc:
-        raise ProxyURLError("The proxy URL has a port that is not valid") from exc
-    if not parts.hostname:
-        raise ProxyURLError("The proxy URL has no host")
+    host = parts.hostname or ""
+    if not host or not host.isascii() or " " in host:
+        raise ProxyURLError("The proxy host must have only ASCII characters and no spaces")
+    if port == 0:
+        raise ProxyURLError("The proxy URL has a port that is not valid")
+    # display keeps the rest of the URL, so a secret there must not be stored.
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise ProxyURLError("The proxy URL must not have a path, a query, or a fragment")
+    if parts.username is not None and parts.password is None:
+        raise ProxyURLError("The proxy URL must have a password after the user name")
     if parts.password is not None and len(unquote(parts.password)) < MIN_PASSWORD:
         raise ProxyURLError(f"The proxy password must have at least {MIN_PASSWORD} characters")
     return url
@@ -171,13 +179,12 @@ def _select_all(conn: sqlite3.Connection) -> list[tuple[bytes, dict]]:
     return out
 
 
-async def pick(premium: bool, country: str) -> fetch.Proxy | None:
+async def pick(database: Database, premium: bool, country: str) -> fetch.Proxy | None:
     """The next proxy for a scrape. None means direct: the pool has no enabled proxy.
 
     No match raises PoolError. A direct fetch there would show the IP of this host.
     """
-    path = settings().db_path
-    rows = await asyncio.to_thread(_enabled, path)
+    rows = await database.read(_enabled)
     if not rows:
         return None
     matches = [
@@ -190,18 +197,12 @@ async def pick(premium: bool, country: str) -> fetch.Proxy | None:
         raise PoolError(f"No proxy matches premium_proxy={flag} country_code={country}", 400)
     turn = _turns[premium, country] = _turns.get((premium, country), -1) + 1
     proxy_id, token = matches[turn % len(matches)]
-    if (url := _decrypt(_fernet(path.parent), token)) is None:
+    if (url := _decrypt(_fernet(database.path.parent), token)) is None:
         raise PoolError(UNREADABLE, 500)
     return fetch.Proxy(proxy_id, url)
 
 
-def _enabled(path: Path) -> list[tuple]:
-    if not path.exists():  # A unit test of run_scrape can run with no database.
-        return []
-    conn = db.connect(path)
-    try:
-        return conn.execute(
-            "SELECT id, url_encrypted, premium, country FROM proxies WHERE enabled = 1 ORDER BY id"
-        ).fetchall()
-    finally:
-        conn.close()
+def _enabled(conn: sqlite3.Connection) -> list[tuple]:
+    return conn.execute(
+        "SELECT id, url_encrypted, premium, country FROM proxies WHERE enabled = 1 ORDER BY id"
+    ).fetchall()

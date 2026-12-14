@@ -157,7 +157,8 @@ async def scrape(request: Request) -> Response:
         in_flight[key.id] += 1
     outcome = None
     try:
-        outcome = await run_scrape(p, headers, label, key.id if key else None)
+        key_id = key.id if key else None
+        outcome = await run_scrape(p, headers, label, key_id, database=request.app.state.db)
         return outcome.response
     finally:
         if key is not None:

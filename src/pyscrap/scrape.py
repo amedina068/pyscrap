@@ -2,13 +2,14 @@
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 from fastapi.responses import JSONResponse, Response
 
 from . import cloudflare, fetch, proxies, requestlog
 from .config import settings
+from .db import Database
 from .extract import RuleError, extract
 from .params import ScrapeParams
 from .redact import redact
@@ -44,9 +45,16 @@ def _answered(response: Response, transport: str, error: str | None = None) -> O
 
 
 async def run_scrape(
-    p: ScrapeParams, headers: dict[str, str], key_label: str, key_id: int | None = None
+    p: ScrapeParams,
+    headers: dict[str, str],
+    key_label: str,
+    key_id: int | None = None,
+    *,
+    database: Database | None,
 ) -> Outcome:
     """Fetch the target of checked params. `headers` go to the target.
+
+    `database` holds the proxy pool. None means no pool, so the fetch is direct.
 
     The finally queues one log row on every exit, also on a cancel (PLAN 12.2).
     """
@@ -58,14 +66,18 @@ async def run_scrape(
     outcome = _failed(499, "The request was cancelled", fetch.TARGET_ERROR, transport)
     try:
         try:
-            proxy = await proxies.pick(p.premium_proxy, p.country_code)
+            if database is not None:
+                proxy = await proxies.pick(database, p.premium_proxy, p.country_code)
         except proxies.PoolError as exc:
             outcome = _failed(exc.status, str(exc), proxies.PROXY_ERROR, transport)
             return outcome
+        transport = _transport(p, host, proxy)
+        outcome = replace(outcome, transport=transport)
         outcome = await _scrape(p, headers, proxy)
         return outcome
     except Exception as exc:
         message = f"pyscrap failed: {type(exc).__name__}: {exc}"
+        message = proxy.hide(message) if proxy else message
         # No traceback: its text can hold a secret that redact() cannot reach.
         log.error("unexpected error js=%s transport=%s %s", p.render_js, transport, redact(message))
         outcome = _failed(500, message, fetch.TARGET_ERROR, transport)

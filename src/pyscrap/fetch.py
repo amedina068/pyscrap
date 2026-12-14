@@ -5,6 +5,7 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import unquote, urljoin, urlsplit
 
+from curl_cffi import CurlOpt
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from playwright.async_api import Browser, Playwright, Route, WebSocketRoute, async_playwright
@@ -150,6 +151,7 @@ async def fetch_http(
         current = url
         for _ in range(MAX_REDIRECTS + 1):
             await check_target(current, proxy)
+            session.curl_options = await _pin(current, proxy)
             try:
                 response = await session.get(
                     current,
@@ -176,6 +178,20 @@ async def fetch_http(
                 headers=dict(response.headers),
             )
         raise FetchError(f"more than {MAX_REDIRECTS} redirects")
+
+
+async def _pin(url: str, proxy: Proxy | None) -> dict:
+    """Make curl connect to the address that the guard checked, so a second DNS answer has no effect."""
+    if proxy or settings().allow_private:
+        return {}  # The proxy resolves the name. With allow_private, there is no guard.
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    address = await resolve_public(host)
+    if address == host:
+        return {}
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    ip = f"[{address}]" if ":" in address else address
+    return {CurlOpt.RESOLVE: [f"{host}:{port}:{ip}"]}
 
 
 def _is_text(content_type: str) -> bool:

@@ -11,8 +11,8 @@ from .config import settings
 # A host answer expires, so a host that rebinds to a private address is checked again.
 HOST_TTL = 60
 HOST_CACHE_MAX = 10_000
-# host -> (public, expiry time as a Unix timestamp)
-_host_ok: dict[str, tuple[bool, float]] = {}
+# host -> (addresses, expiry time as a Unix timestamp)
+_host_ok: dict[str, tuple[list[str], float]] = {}
 
 
 class ForbiddenTarget(Exception):
@@ -57,29 +57,33 @@ async def resolve(host: str) -> list[str]:
 
 async def resolve_public(host: str) -> str:
     """Return a checked public address of the host. Refuse a private or unknown host."""
-    try:
-        addresses = await resolve(host)
-    except OSError as exc:
-        raise ForbiddenTarget(f"the host {host} has no address") from exc
+    addresses = await _lookup(host)
+    if not addresses:
+        raise ForbiddenTarget(f"the host {host} has no address")
     if not is_global(addresses):
         raise ForbiddenTarget(f"the host {host} is not a public address")
     return addresses[0]
 
 
 async def _is_public_host(host: str) -> bool:
+    # An unknown host fails later as a fetch error, not as a forbidden target.
+    addresses = await _lookup(host)
+    return not addresses or is_global(addresses)
+
+
+async def _lookup(host: str) -> list[str]:
+    """Return the addresses of the host from the cache or from DNS. A failed lookup gives []."""
     now = clock.now().timestamp()
     cached = _host_ok.get(host)
     if cached and cached[1] > now:
         return cached[0]
     try:
         addresses = await resolve(host)
-    except socket.gaierror:
-        # An unknown host fails later as a fetch error, not as a forbidden target.
-        return True
-    ok = is_global(addresses)
+    except OSError:
+        return []  # Not kept, so a short DNS failure does not last for the TTL.
     # Insert again at the end, then drop the oldest hosts above the cap.
     _host_ok.pop(host, None)
-    _host_ok[host] = (ok, now + HOST_TTL)
+    _host_ok[host] = (addresses, now + HOST_TTL)
     while len(_host_ok) > HOST_CACHE_MAX:
         del _host_ok[next(iter(_host_ok))]
-    return ok
+    return addresses

@@ -43,6 +43,20 @@ async def test_a_rebound_host_is_forbidden_after_the_ttl(dns, frozen_clock):
         await fetch.assert_public("http://rebind.example.com/")
 
 
+@pytest.mark.parametrize(
+    "address, public",
+    [(PUBLIC_IP, True), ("64:ff9b::5db8:d822", True), ("2002:5db8:d822::", True)]
+    + [(a, False) for a in ("::127.0.0.1", "64:ff9b::a00:1", "2002:a00:1::", "::ffff:10.0.0.1")],
+)
+async def test_resolve_public_checks_the_ipv4_inside_ipv6(dns, address, public):
+    dns["host.example.com"] = [address]
+    if public:
+        assert await guard.resolve_public("host.example.com") == address
+    else:
+        with pytest.raises(fetch.ForbiddenTarget):
+            await guard.resolve_public("host.example.com")
+
+
 async def test_the_guard_cache_holds_at_most_the_cap(dns, frozen_clock):
     hosts = [f"h{i}.example.com" for i in range(fetch.HOST_CACHE_MAX + 5)]
     for host in hosts:

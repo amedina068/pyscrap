@@ -23,9 +23,22 @@ class ForbiddenTarget(Exception):
     """The target URL is not allowed. The API answers 400."""
 
 
+# IPv4-compatible and NAT64 addresses hold an IPv4 address in their last 32 bits.
+EMBEDS_IPV4 = [ipaddress.ip_network("::/96"), ipaddress.ip_network("64:ff9b::/96")]
+
+
+def _public(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if ip.version == 6 and any(ip in net for net in EMBEDS_IPV4):
+        ip = ipaddress.IPv4Address(ip.packed[12:])
+    elif ip.version == 6:
+        ip = ip.sixtofour or ip.ipv4_mapped or ip
+    return ip.is_global
+
+
 def is_global(addresses: list[str]) -> bool:
     """Return True when there is an address and each address is public."""
-    return bool(addresses) and all(ipaddress.ip_address(a).is_global for a in addresses)
+    return bool(addresses) and all(_public(a) for a in addresses)
 
 
 async def assert_public(url: str) -> None:

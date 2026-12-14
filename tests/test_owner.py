@@ -1,3 +1,4 @@
+import base64
 import json
 import stat
 
@@ -52,3 +53,12 @@ def test_setup_url_and_install_write_a_new_token(capsys):
     assert run(capsys, "install")[1]["data"] == {"status": "exists"}
     code, out = run(capsys, "setup-url")
     assert code == 3 and out["errors"][0]["code"] == "owner_exists"
+
+
+def test_the_hash_is_scrypt_with_a_16_byte_salt_and_verifies():
+    stored = owner.hash_password("twelve chars")
+    name, n, r, p, salt, _ = stored.split("$")
+    assert (name, n, r, p, len(base64.b64decode(salt))) == ("scrypt", "16384", "8", "1", 16)
+    assert stored != owner.hash_password("twelve chars")
+    assert owner.verify_password("twelve chars", stored)
+    assert not owner.verify_password("twelve chars!", stored)

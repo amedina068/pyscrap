@@ -57,3 +57,10 @@ def test_the_token_stays_out_of_the_logs(app_client, caplog):
     conn = sqlite3.connect(settings().db_path)
     assert conn.execute("SELECT count(*) FROM request_log").fetchone()[0] == 0
     conn.close()
+
+
+def test_a_password_under_12_chars_is_refused(app_client):
+    token = new_token()
+    short = post(app_client, token, "x" * 11)
+    assert short.status_code == 400 and short.json()["field"] == "password"
+    assert post(app_client, token, "x" * 12).status_code == 204

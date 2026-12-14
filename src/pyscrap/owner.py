@@ -18,6 +18,8 @@ from . import clock
 from .config import Settings
 
 TOKEN_LIFE = timedelta(hours=1)
+MIN_PASSWORD = 12
+SHORT_PASSWORD = f"Use a password of {MIN_PASSWORD} or more characters."
 INVALID_LINK = (
     "This setup link is not valid or was already used."
     " Restart the container or run pyscrap setup-url."
@@ -90,3 +92,10 @@ def hash_password(password: str) -> str:
     salt = os.urandom(16)
     digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
     return f"scrypt$16384$8$1${_b64(salt)}${_b64(digest)}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    _, n, r, p, salt, digest = stored.split("$")
+    salt_raw = base64.b64decode(salt)
+    given = hashlib.scrypt(password.encode(), salt=salt_raw, n=int(n), r=int(r), p=int(p))
+    return hmac.compare_digest(given, base64.b64decode(digest))

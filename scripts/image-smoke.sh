@@ -66,14 +66,19 @@ check_static() {
 }
 
 check_scrape() {
-  local body=
+  local body='' waited=0
+  local fixture="http://127.0.0.1:$FIXTURE_PORT/"
   docker exec "$NAME" sh -c \
     "mkdir -p /tmp/fixture && echo '<p id=m>$MARKER</p>' >/tmp/fixture/index.html"
   docker exec -d "$NAME" python -m http.server "$FIXTURE_PORT" --bind 127.0.0.1 \
     --directory /tmp/fixture
-  sleep 1
+  until docker exec "$NAME" python -c \
+    "import urllib.request; urllib.request.urlopen('$fixture', timeout=1)" >/dev/null 2>&1; do
+    ((++waited < 10)) || fail "The fixture server did not answer in 10 s."
+    sleep 1
+  done
   body=$(curl -sS --max-time 120 -G "$BASE/api/v1/" --data-urlencode "api_key=$KEY" \
-    --data-urlencode "url=http://127.0.0.1:$FIXTURE_PORT/" || true)
+    --data-urlencode "url=$fixture" || true)
   [[ "$body" == *"$MARKER"* ]] || fail "The scrape of the fixture page failed: ${body:0:200}"
 }
 

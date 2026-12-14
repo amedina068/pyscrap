@@ -20,6 +20,7 @@ class Key:
     name: str
     monthly_quota: int | None
     max_concurrency: int | None
+    used: int  # the usage of the current UTC month
 
 
 def _sha256(key: str) -> str:
@@ -70,8 +71,9 @@ def revoke(conn: sqlite3.Connection, ref: str) -> dict | None:
 def find(conn: sqlite3.Connection, key: str) -> Key | None:
     """Return the key if it exists and is not revoked. Each request reads the database."""
     row = conn.execute(
-        "SELECT id, name, monthly_quota, max_concurrency FROM api_keys"
-        " WHERE hash = ? AND revoked_at IS NULL",
-        (_sha256(key),),
+        "SELECT k.id, k.name, k.monthly_quota, k.max_concurrency, COALESCE(u.count, 0)"
+        " FROM api_keys k LEFT JOIN key_usage u ON u.key_id = k.id AND u.month = ?"
+        " WHERE k.hash = ? AND k.revoked_at IS NULL",
+        (clock.now().strftime("%Y-%m"), _sha256(key)),
     ).fetchone()
     return Key(*row) if row else None

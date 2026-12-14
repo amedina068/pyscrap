@@ -87,6 +87,8 @@ async def scrape(request: Request) -> Response:
         key = await request.app.state.db.read(lambda conn: keys.find(conn, token))
         if key is None:
             return error_response(401, "Invalid api_key")
+        if key.monthly_quota is not None and key.used >= key.monthly_quota:
+            return error_response(401, f"Monthly API calls limit reached: {key.monthly_quota}")
 
     try:
         p = parse_scrape_params(params)

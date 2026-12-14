@@ -1,4 +1,5 @@
 import asyncio
+import sqlite3
 import threading
 import time
 
@@ -119,3 +120,15 @@ def test_usage_counts_only_a_target_answer(
     response = scrape(app_client, keys.create(conn, "a")["key"], url, **params)
     assert response.status_code == status
     assert conn.execute("SELECT COALESCE(SUM(count), 0) FROM key_usage").fetchone()[0] == added
+
+
+def test_a_failed_usage_write_keeps_the_target_answer(
+    app_client, conn, target, monkeypatch, caplog
+):
+    async def locked(database, key_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(db, "add_usage", locked)
+    key = keys.create(conn, "a")["key"]
+    assert scrape(app_client, key, f"{target.url}/html").status_code == 200
+    assert "usage write failed" in caplog.text and key not in caplog.text

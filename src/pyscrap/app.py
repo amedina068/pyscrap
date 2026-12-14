@@ -5,6 +5,7 @@ See README.md.
 """
 
 import hmac
+import logging
 from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,6 +19,7 @@ from .params import ParamError, parse_scrape_params
 from .scrape import SANDBOX, error_response, run_scrape
 
 router = APIRouter()
+log = logging.getLogger("pyscrap")
 
 
 def boot(settings: Settings) -> Path:
@@ -123,7 +125,11 @@ async def scrape(request: Request) -> Response:
             in_flight[key.id] -= 1
             # PLAN 12.2: only a target answer counts. The write is awaited, not queued.
             if outcome is not None and outcome.answered:
-                await db.add_usage(request.app.state.db, key.id)
+                try:
+                    await db.add_usage(request.app.state.db, key.id)
+                except Exception:
+                    # The caller still gets the target answer. The log has the id, not the key.
+                    log.exception("usage write failed key_id=%s", key.id)
 
 
 # uvicorn serves this app: `pyscrap.app:app`.

@@ -72,7 +72,7 @@ def test_key_create_list_and_revoke(capsys):
 
     run(capsys, "key:create", "--name", "a")
     run(capsys, "key:create", "--name", "b")
-    conn = db.connect(settings().data_dir / "pyscrap.db")
+    conn = db.connect(settings().db_path)
     conn.execute("UPDATE api_keys SET prefix = 'psk_same' WHERE revoked_at IS NULL")
     conn.close()
     code, out = run(capsys, "key:revoke", "psk_same")

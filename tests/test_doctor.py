@@ -53,4 +53,4 @@ def test_status_without_a_database_fails_and_creates_no_file(monkeypatch, capsys
     monkeypatch.setattr(cli, "chromium_present", lambda config: False)
     code, out = run(capsys, "status")
     assert code == 1 and out["data"]["database_ok"] is False
-    assert not (settings().data_dir / "pyscrap.db").exists()
+    assert not settings().db_path.exists()

@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     # The URL that the proxy test calls. It must answer with the public IP.
     proxy_check_url: str = "https://api.ipify.org?format=json"
 
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "pyscrap.db"
+
 
 @lru_cache
 def settings() -> Settings:

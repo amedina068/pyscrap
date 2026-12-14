@@ -196,7 +196,7 @@ def camoufox_present() -> bool:
 
 def status(args: argparse.Namespace) -> int:
     config = settings()
-    counts, problem = db_problem(config.data_dir / "pyscrap.db")
+    counts, problem = db_problem(config.db_path)
     browsers = {"chromium": chromium_present(config), "camoufox": camoufox_present()}
     data = {"version": version("pyscrap"), "data_dir": str(config.data_dir)}
     data |= {"database_ok": problem is None, **counts, "browsers": browsers}
@@ -257,7 +257,7 @@ def doctor(args: argparse.Namespace) -> int:
         "data_dir": None if config.data_dir.is_dir() else missing,
         "write_access": write_problem(config.data_dir),
         **{name: launch_problem(name, config) for name in LAUNCHERS},
-        "database": db_problem(config.data_dir / "pyscrap.db")[1],
+        "database": db_problem(config.db_path)[1],
         "clock": None if clock.now() >= EARLIEST else late,
     }
     errors += [problem for problem in found.values() if problem]
@@ -268,10 +268,9 @@ def doctor(args: argparse.Namespace) -> int:
 
 def in_db(fn):
     """Boot, then run fn(conn) in one BEGIN IMMEDIATE transaction. Return (result, problem)."""
-    config = settings()
-    if problem := boot_problem(config):
+    if problem := boot_problem(settings()):
         return None, problem
-    database = db.Database(config.data_dir / "pyscrap.db")
+    database = db.Database(settings().db_path)
     try:
         return asyncio.run(database.write(fn)), None
     finally:

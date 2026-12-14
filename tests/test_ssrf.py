@@ -3,8 +3,9 @@
 import pytest
 from conftest import TEST_KEY
 from fastapi.testclient import TestClient
+from fixtures.ws_sw.server import LISTENER_HOST, PAGE_HOST, PageServer
 
-from pyscrap import fetch
+from pyscrap import cloudflare, fetch
 from pyscrap.app import create_app
 from pyscrap.config import settings
 
@@ -56,3 +57,39 @@ def test_a_public_name_on_a_private_address_is_refused(dns, target):
     assert response.status_code == 400
     assert response.json() == {"message": "the host files.example.com is not a public address"}
     assert target.requests == []
+
+
+@pytest.fixture
+def pages():
+    server = PageServer()
+    yield server
+    server.stop()
+
+
+# Camoufox runs the WebSocket route of Playwright in an isolated world, so
+# the page WebSocket is not guarded there. Only Chromium has the guard.
+CAMOUFOX_WS_OPEN = pytest.mark.xfail(strict=True, reason="no WebSocket guard in Camoufox")
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize(
+    "browser, path, listener_ip, reached",
+    [
+        ("chromium", "/ws", "127.0.0.1", False),
+        ("chromium", "/sw", "127.0.0.1", False),
+        ("chromium", "/ws", PUBLIC_IP, True),
+        pytest.param("camoufox", "/ws", "127.0.0.1", False, marks=CAMOUFOX_WS_OPEN),
+        ("camoufox", "/sw", "127.0.0.1", False),
+        ("camoufox", "/ws", PUBLIC_IP, True),
+    ],
+)
+def test_a_page_cannot_reach_a_private_listener(dns, pages, browser, path, listener_ip, reached):
+    dns[PAGE_HOST] = [PUBLIC_IP]
+    dns[LISTENER_HOST] = [listener_ip]
+    if browser == "camoufox":
+        cloudflare.mark_stealth_host(PAGE_HOST)
+    params = {"api_key": TEST_KEY, "url": pages.url + path, "wait": "1500"}
+    with TestClient(create_app()) as client:
+        response = client.get("/api/v1/", params=params)
+    assert response.status_code == 200
+    assert (pages.hits > 0) is reached

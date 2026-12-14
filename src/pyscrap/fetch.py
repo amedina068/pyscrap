@@ -9,7 +9,7 @@ from urllib.parse import urljoin, urlsplit
 
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
-from playwright.async_api import Browser, Playwright, Route, async_playwright
+from playwright.async_api import Browser, Playwright, Route, WebSocketRoute, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from . import clock
@@ -218,9 +218,12 @@ async def fetch_browser(
 
     async with _browser_slots:
         browser = await _get_browser()
-        context = await browser.new_context(locale="en-US", extra_http_headers=headers or None)
+        context = await browser.new_context(
+            locale="en-US", extra_http_headers=headers or None, service_workers="block"
+        )
         try:
             await context.route("**/*", lambda route: _guard_route(route, block_resources))
+            await context.route_web_socket("**/*", guard_web_socket)
             page = await context.new_page()
             try:
                 page.set_default_timeout(ms_left(deadline))
@@ -263,6 +266,17 @@ async def _guard_route(route: Route, block_resources: bool) -> None:
         await route.abort()
         return
     await route.continue_()
+
+
+async def guard_web_socket(ws: WebSocketRoute) -> None:
+    """Close a WebSocket to a private address. The HTTP route guard does not see WebSockets."""
+    try:
+        # ws:// becomes http://, and wss:// becomes https://.
+        await assert_public("http" + ws.url.removeprefix("ws"))
+    except ForbiddenTarget:
+        await ws.close()
+        return
+    ws.connect_to_server()
 
 
 async def _settled_content(page) -> str:

@@ -97,7 +97,14 @@ async def _get_browser():
         if _browser is None or not _browser.is_connected():
             from camoufox.async_api import AsyncCamoufox
 
-            _camoufox = AsyncCamoufox(headless=True, humanize=True)
+            # Camoufox runs Playwright init scripts in an isolated world, so the
+            # service_workers="block" option of Playwright has no effect here.
+            # This Firefox setting blocks the service workers.
+            _camoufox = AsyncCamoufox(
+                headless=True,
+                humanize=True,
+                firefox_user_prefs={"dom.serviceWorkers.enabled": False},
+            )
             _browser = await _camoufox.__aenter__()
         return _browser
 

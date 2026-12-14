@@ -48,3 +48,5 @@ ignore = ["E501"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = ["browser: needs Chromium and Camoufox. Skips when one is missing."]
+# Camoufox warns about its fingerprint settings. The tests do not need the warning.
+filterwarnings = ["ignore::camoufox._warnings.LeakWarning"]

@@ -65,11 +65,11 @@
     "expect": {"status": 200, "not_forwarded": ["x-compat", "spb-x-compat"]}},
   "timeout-param": {
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/slow?s=3", "render_js": "false", "timeout": "500"}},
-    "expect": {"status": 500, "message_regex": "The target could not be read: Timeout: .+"}},
+    "expect": {"status": 500, "json": {"message": "The target did not answer in 0.5 s"}}},
   "timeout-cap": {
     "env": {"PYSCRAP_TIMEOUT": "0.5"},
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/slow?s=3", "render_js": "false", "timeout": "10000"}},
-    "expect": {"status": 500, "message_regex": "The target could not be read: Timeout: .+"}},
+    "expect": {"status": 500, "json": {"message": "The target did not answer in 0.5 s"}}},
   "timeout-in-time": {
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/slow?s=0.2", "render_js": "false", "timeout": "10000"}},
     "expect": {"status": 200, "text_contains": "<h1>Hello fixture</h1>"}},
@@ -91,10 +91,10 @@
     "browser": true, "request": {"params": {"api_key": "{api_key}", "url": "{target}/html", "block_resources": "false"}},
     "expect": {"status": 200, "requested": ["/html", "/style.css"]}},
   "challenge-js": {
-    "browser": true, "note": "The fake challenge never clears, so Camoufox gives up after its 5 second minimum. T-010 changes this.",
+    "browser": true, "note": "The fake challenge never clears. Camoufox gives up when the 2 s timeout ends, a cold launch included.",
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "timeout": "2000"}},
-    "expect": {"status": 500, "json": {"message": "The target could not be read: the Cloudflare challenge did not finish in time"}}},
+    "expect": {"status": 500, "max_seconds": 5, "json": {"message": "The Cloudflare challenge did not finish"}}},
   "challenge-plain": {
-    "browser": true, "note": "The same give-up as challenge-js. T-010 changes this.", "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "render_js": "false", "timeout": "2000"}},
-    "expect": {"status": 500, "json": {"message": "The target could not be read: the Cloudflare challenge did not finish in time"}}}
+    "browser": true, "note": "The same give-up as challenge-js.", "request": {"params": {"api_key": "{api_key}", "url": "{target}/challenge", "render_js": "false", "timeout": "2000"}},
+    "expect": {"status": 500, "max_seconds": 5, "json": {"message": "The Cloudflare challenge did not finish"}}}
 }

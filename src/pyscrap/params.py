@@ -42,16 +42,20 @@ class ScrapeParams:
     country_code: str
 
 
+# A flag or a denylisted param with one of these values is off.
+FALSY = ("", "0", "false", "no", "off")
+
+
 def _flag(value: str | None, default: bool) -> bool:
     if value is None or value == "":
         return default
-    return value.strip().lower() in ("1", "true", "yes", "on")
+    return value.strip().lower() not in FALSY
 
 
 def parse_scrape_params(params: Mapping[str, str]) -> ScrapeParams:
     """Return the checked params, or raise ParamError."""
     for name in UNSUPPORTED:
-        if params.get(name, "").strip().lower() not in ("", "0", "false"):
+        if params.get(name, "").strip().lower() not in FALSY:
             raise ParamError(f"{name} is not supported by this server")
 
     url = params.get("url")

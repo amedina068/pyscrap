@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from pyscrap.app import create_app
@@ -25,5 +26,26 @@ def test_create_app_uses_its_settings_and_hides_the_docs():
 def test_bearer_key_passes_and_the_api_key_param_wins():
     bearer = {"Authorization": "Bearer k"}
     with TestClient(create_app(Settings(api_keys=["k"], _env_file=None))) as client:
-        assert client.get("/api/v1/", headers=bearer).status_code == 400
+        response = client.get("/api/v1/", headers=bearer)
+        assert response.json() == {"message": "The url parameter is required"}
         assert client.get("/api/v1/", params={"api_key": "x"}, headers=bearer).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "params, status",
+    [
+        ({"url": "{t}/html"}, 200),
+        ({"url": "{t}/html", "extract_rules": '{"t": "h1"}'}, 200),
+        ({"url": "{t}/html", "screenshot": "true"}, 400),
+        ({"url": "{t}/html", "api_key": "wrong"}, 401),
+        ({"url": "http://127.0.0.1:1/"}, 500),
+    ],
+)
+def test_every_response_has_the_sandbox_headers(target, params, status):
+    params = {"api_key": "k", "render_js": "false"} | params
+    params["url"] = params["url"].replace("{t}", target.url)
+    with TestClient(create_app(Settings(api_keys=["k"], _env_file=None))) as client:
+        response = client.get("/api/v1/", params=params)
+    assert response.status_code == status
+    assert response.headers["content-security-policy"] == "sandbox"
+    assert response.headers["x-content-type-options"] == "nosniff"

@@ -49,6 +49,10 @@ async def run_scrape(p: ScrapeParams, headers: dict[str, str]) -> Response:
         return error_response(400, str(exc))
     except fetch.FetchError as exc:
         log.warning("fetch failed host=%s js=%s error=%s", host, render_js, exc)
+        if exc.kind == "timeout":
+            return error_response(500, f"The target did not answer in {timeout:g} s")
+        if exc.kind == "challenge":
+            return error_response(500, "The Cloudflare challenge did not finish")
         return error_response(500, f"The target could not be read: {exc}")
     except Exception as exc:
         log.exception("unexpected error host=%s js=%s", host, render_js)

@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit
 
 from curl_cffi.requests import AsyncSession
+from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from playwright.async_api import Browser, Playwright, Route, async_playwright
+from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from .config import settings
 
@@ -18,7 +20,20 @@ BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
 
 
 class FetchError(Exception):
-    """The target could not be read. The API answers 500."""
+    """The target could not be read. The API answers 500.
+
+    `kind` is `timeout`, `challenge`, or `fetch`. It selects the error message.
+    """
+
+    def __init__(self, message: str, kind: str = "fetch") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+def wrap_error(exc: Exception) -> FetchError:
+    """Make a FetchError from a curl_cffi or Playwright error."""
+    kind = "timeout" if isinstance(exc, CurlTimeout | PlaywrightTimeout) else "fetch"
+    return FetchError(f"{type(exc).__name__}: {exc}", kind)
 
 
 class ForbiddenTarget(Exception):
@@ -108,7 +123,7 @@ async def fetch_http(
                     current, headers=headers, timeout=timeout, allow_redirects=False
                 )
             except Exception as exc:  # curl_cffi raises one class per curl error
-                raise FetchError(f"{type(exc).__name__}: {exc}") from exc
+                raise wrap_error(exc) from exc
 
             location = response.headers.get("location")
             if response.status_code in (301, 302, 303, 307, 308) and location:
@@ -187,7 +202,7 @@ async def fetch_browser(
                     await page.wait_for_timeout(wait_ms)
                 html = await _settled_content(page)
             except Exception as exc:
-                raise FetchError(f"{type(exc).__name__}: {exc}") from exc
+                raise wrap_error(exc) from exc
 
             return Result(
                 status=response.status if response else 200,

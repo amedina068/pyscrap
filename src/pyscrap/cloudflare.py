@@ -25,7 +25,7 @@ import warnings
 from dataclasses import dataclass
 
 from .config import settings
-from .fetch import FetchError, Result, _guard_route, assert_public, fetch_http
+from .fetch import FetchError, Result, _guard_route, assert_public, fetch_http, wrap_error
 
 log = logging.getLogger("pyscrap.cloudflare")
 
@@ -113,12 +113,13 @@ async def browse(
     global _slots
     _slots = _slots or asyncio.Semaphore(settings().stealth_concurrency)
     await assert_public(url)
+    # The budget counts the wait for a slot and a cold browser launch.
+    started = time.monotonic()
 
     async with _slots:
         browser = await _get_browser()
         page = await browser.new_page(extra_http_headers=headers or None)
         context = page.context
-        started = time.monotonic()
         try:
             # The challenge loads its own scripts and styles, so resources
             # are blocked only after the challenge is gone.
@@ -139,7 +140,7 @@ async def browse(
             except FetchError:
                 raise
             except Exception as exc:
-                raise FetchError(f"{type(exc).__name__}: {exc}") from exc
+                raise wrap_error(exc) from exc
 
             await _keep_cookies(context, url, user_agent)
             # After a challenge, `response` is the challenge page. The page
@@ -158,13 +159,16 @@ async def browse(
 
 
 async def _wait_past_challenge(page, budget: float) -> None:
-    deadline = time.monotonic() + max(budget, 5)
-    while time.monotonic() < deadline:
+    # Check the title at least one time, also when the budget is spent.
+    deadline = time.monotonic() + budget
+    while True:
         title = await _evaluate(page, "document.title") or ""
         if not any(marker in title for marker in MARKERS):
             return
-        await page.wait_for_timeout(1000)
-    raise FetchError("the Cloudflare challenge did not finish in time")
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise FetchError("the Cloudflare challenge did not finish in time", "challenge")
+        await page.wait_for_timeout(min(left, 1) * 1000)
 
 
 async def _evaluate(page, expression: str):

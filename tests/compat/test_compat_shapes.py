@@ -9,17 +9,8 @@ from .compat_check import check, expand, scrape
 
 SHAPES = Path(__file__).parent / "shapes"
 GOLDEN = json.loads((Path(__file__).parent / "golden" / "shapes.json").read_text())
-SUPPORTED = {
-    "api_key",
-    "url",
-    "render_js",
-    "wait",
-    "wait_for",
-    "extract_rules",
-    "forward_headers",
-    "block_resources",
-    "timeout",
-}
+SUPPORTED = {"api_key", "url", "render_js", "wait", "wait_for", "extract_rules"}
+SUPPORTED |= {"forward_headers", "block_resources", "timeout"}
 
 
 def load_shapes() -> list[dict]:

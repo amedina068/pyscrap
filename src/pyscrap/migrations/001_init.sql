@@ -67,3 +67,6 @@ CREATE TABLE request_log (
 
 -- The hourly purge: WHERE created_at < ? ORDER BY created_at LIMIT 5000.
 CREATE INDEX request_log_created ON request_log (created_at);
+
+-- The log screen pages by keyset: WHERE <filter> AND id < ? ORDER BY id DESC LIMIT 50.
+CREATE INDEX request_log_label ON request_log (key_label, id);

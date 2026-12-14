@@ -66,3 +66,15 @@ def test_purge_searches_the_created_index(conn):
     found = plan(conn, PURGE, "2026-12-01T00:00:00Z")
     assert "SEARCH request_log USING COVERING INDEX request_log_created" in found, found
     assert "TEMP B-TREE" not in found
+
+
+@pytest.mark.parametrize("column, index", [("key_label", "request_log_label")])
+def test_log_filter_pages_by_its_index(conn, column, index):
+    # Without the index, SQLite walks the rowid range and filters every row.
+    found = plan(
+        conn,
+        f"SELECT * FROM request_log WHERE {column} = ? AND id < ? ORDER BY id DESC LIMIT 50",
+        "x",
+        1000,
+    )
+    assert found == f"SEARCH request_log USING INDEX {index} ({column}=? AND id<?)"

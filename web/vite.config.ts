@@ -16,5 +16,6 @@ export default defineConfig({
     assetsInlineLimit: 0,
   },
   server: { proxy: { '/admin/api': api, '/api': api, '/health': api } },
-  test: { environment: 'jsdom' },
+  // globals lets Testing Library unmount the components after each test.
+  test: { environment: 'jsdom', globals: true },
 })

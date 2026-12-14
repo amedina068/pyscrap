@@ -67,3 +67,10 @@ def test_shutdown_closes_the_browsers_then_the_database(monkeypatch):
 async def test_fixtures_share_one_migrated_database(database, app_client):
     version = await database.read(lambda conn: conn.execute("PRAGMA user_version").fetchone()[0])
     assert version >= 1 and app_client.app.state.db.path == database.path
+
+
+def test_every_api_response_has_the_sandbox_headers(app_client):
+    for response in (app_client.post("/api/v1/"), app_client.get("/api/nope")):
+        assert response.status_code in (404, 405)
+        assert response.headers["content-security-policy"] == "sandbox"
+        assert response.headers["x-content-type-options"] == "nosniff"

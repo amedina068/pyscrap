@@ -14,7 +14,7 @@ from fastapi.responses import Response
 from . import cloudflare, config, db, fetch, keyfile
 from .config import Settings
 from .params import ParamError, parse_scrape_params
-from .scrape import error_response, run_scrape
+from .scrape import SANDBOX, error_response, run_scrape
 
 router = APIRouter()
 
@@ -47,6 +47,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.include_router(router)
+
+    @app.middleware("http")
+    async def sandbox_api(request: Request, call_next):
+        # This also covers the 404 and 405 answers that never reach run_scrape.
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers.update(SANDBOX)
+        return response
+
     return app
 
 

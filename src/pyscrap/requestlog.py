@@ -7,10 +7,12 @@ waits for the database. When the queue is full, the row is dropped and counted.
 import asyncio
 import logging
 import sqlite3
+from datetime import timedelta
 from functools import partial
 from urllib.parse import urlsplit
 
 from . import clock
+from .config import settings
 from .db import Database
 from .redact import redact
 
@@ -22,6 +24,12 @@ COLUMNS = (
     "created_at, key_id, key_label, host, url, render_js, transport, proxy_id, status, kind,"
     " duration_ms, bytes, error"
 ).split(", ")
+# Stdlib SQLite has no DELETE ... LIMIT, so the purge deletes by id (PLAN 12.3).
+PURGE_CHUNK = 5000
+PURGE = (
+    "DELETE FROM request_log WHERE id IN (SELECT id FROM request_log"
+    f" WHERE created_at < ? ORDER BY created_at LIMIT {PURGE_CHUNK})"
+)
 INSERT = f"INSERT INTO request_log ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})"
 
 
@@ -30,7 +38,15 @@ class _Writer:
         self.database = database
         self.queue: asyncio.Queue[dict] = asyncio.Queue(size)
         self.dropped = 0
-        self.tasks = [asyncio.create_task(self._write_loop())]
+        self.tasks = [asyncio.create_task(self._write_loop()), asyncio.create_task(self._purge())]
+
+    async def _purge(self) -> None:
+        while True:
+            try:
+                await purge(self.database, settings().log_retention_days)
+            except Exception:
+                log.exception("the request log purge failed")
+            await asyncio.sleep(3600)
 
     async def _write_loop(self) -> None:
         while True:
@@ -53,6 +69,17 @@ def _insert(conn: sqlite3.Connection, batch: list[dict]) -> None:
     conn.executemany(
         "UPDATE api_keys SET last_used_at = ? WHERE id = ?", [(at, id_) for id_, at in used.items()]
     )
+
+
+async def purge(database: Database, days: int) -> int:
+    """Delete the rows older than `days`. Each chunk commits, so the writer waits little."""
+    cutoff = clock.iso(clock.now() - timedelta(days=days))
+    total = 0
+    while True:
+        deleted = await database.write(lambda conn: conn.execute(PURGE, (cutoff,)).rowcount)
+        total += deleted
+        if deleted < PURGE_CHUNK:
+            return total
 
 
 _writer: _Writer | None = None

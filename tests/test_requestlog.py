@@ -139,3 +139,41 @@ async def test_an_error_that_escapes_logs_500_not_499(writer, target, monkeypatc
     await requestlog.drain()
     assert outcome.response.status_code == 500
     assert await logged(writer, "status, kind") == [(500, "target_error")]
+
+
+def add_rows(conn, created_at, count):
+    columns = (
+        "created_at, key_label, host, url, render_js, transport, status, kind, duration_ms, bytes"
+    )
+    values = (
+        created_at,
+        "env:1",
+        "example.com",
+        "https://example.com/",
+        0,
+        "http",
+        200,
+        "ok",
+        1,
+        1,
+    )
+    conn.executemany(
+        f"INSERT INTO request_log ({columns}) VALUES ({', '.join('?' * 10)})", [values] * count
+    )
+
+
+async def test_the_purge_deletes_old_rows_in_chunks_of_5000(database, frozen_clock, monkeypatch):
+    conn = db.connect(database.path)
+    add_rows(conn, "2025-12-01T00:00:00Z", 12_000)
+    add_rows(conn, "2026-01-10T00:00:00Z", 10)
+    commits, write = [], database.write
+    monkeypatch.setattr(database, "write", lambda fn: commits.append(1) or write(fn))
+    assert await requestlog.purge(database, days=14) == 12_000
+    assert conn.execute("SELECT COUNT(*) FROM request_log").fetchone()[0] == 10
+    assert len(commits) == 3
+    add_rows(conn, "2025-12-01T00:00:00Z", 1)
+    requestlog.start(database)  # the hourly loop runs one purge at start
+    while conn.execute("SELECT COUNT(*) FROM request_log").fetchone()[0] > 10:
+        await asyncio.sleep(0.01)
+    await requestlog.stop()
+    conn.close()

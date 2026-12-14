@@ -5,6 +5,7 @@ See README.md.
 """
 
 import hmac
+from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -46,6 +47,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="pyscrap", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
     )
     app.state.settings = settings
+    # The requests in flight for each database key. One process serves the API.
+    app.state.in_flight = Counter()
     app.include_router(router)
 
     @app.middleware("http")
@@ -80,6 +83,7 @@ async def health() -> dict[str, str]:
 @router.get("/api/v1/")
 async def scrape(request: Request) -> Response:
     params = request.query_params
+    key = None
     # An env key has no limits. Else the key must be in the database and not revoked.
     if not (token := _request_key(request)):
         return error_response(401, "Invalid api_key")
@@ -103,7 +107,18 @@ async def scrape(request: Request) -> Response:
             for name, value in request.headers.items()
             if name.lower().startswith("spb-")
         }
-    return await run_scrape(p, headers)
+
+    # The slot comes after all validation. No await comes before the try.
+    in_flight = request.app.state.in_flight
+    if key is not None:
+        if key.max_concurrency is not None and in_flight[key.id] >= key.max_concurrency:
+            return error_response(429, "Too many concurrent requests")
+        in_flight[key.id] += 1
+    try:
+        return await run_scrape(p, headers)
+    finally:
+        if key is not None:
+            in_flight[key.id] -= 1
 
 
 # uvicorn serves this app: `pyscrap.app:app`.

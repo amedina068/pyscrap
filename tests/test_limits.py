@@ -1,5 +1,11 @@
+import asyncio
+import threading
+import time
+
+import httpx
 import pytest
 
+from pyscrap import app as app_module
 from pyscrap import db, keys
 
 INVALID = {"message": "Invalid api_key"}
@@ -48,3 +54,43 @@ async def test_quota_after_a_valid_key_and_reset_each_utc_month(
     assert scrape(app_client, "test-key", url).status_code == 200
     usage = "SELECT count FROM key_usage WHERE month = '2026-01'"
     assert conn.execute(usage).fetchall() == [(2,)]
+
+
+def test_429_at_the_limit_and_no_slot_leaks(app_client, conn, target):
+    key = keys.create(conn, "a", concurrency=1)["key"]
+    url = f"{target.url}/hold"
+    for bad_url, params in ((url, {"screenshot": "true"}), (url, {"extract_rules": "{"}), ("", {})):
+        assert scrape(app_client, key, bad_url, **params).status_code == 400  # B-005
+    for path, params in [
+        ("/binary", {"extract_rules": '{"t": "h1"}'}),
+        ("/status/404", {}),
+        ("/slow?s=2", {"timeout": "1000"}),
+    ]:
+        assert scrape(app_client, key, f"{target.url}{path}", **params).status_code != 429
+    assert scrape(app_client, key, "http://127.0.0.1:1/").status_code == 500
+    first = threading.Thread(target=scrape, args=(app_client, key, url))
+    first.start()
+    while not any(r["path"] == "/hold" for r in target.requests):
+        time.sleep(0.01)
+    assert scrape(app_client, key, url).json() == {"message": "Too many concurrent requests"}
+    target.hold.set()
+    first.join()
+    assert scrape(app_client, key, url).status_code == 200
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, asyncio.CancelledError])
+async def test_an_exception_or_a_cancel_releases_the_slot(conn, database, monkeypatch, failure):
+    app = app_module.create_app()
+    app.state.db = database
+    key = keys.create(conn, "a", concurrency=1)
+
+    async def fail(p, headers):
+        raise failure
+
+    monkeypatch.setattr(app_module, "run_scrape", fail)
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # The sandbox middleware turns a cancel into an other error.
+        with pytest.raises(BaseException):  # noqa: B017
+            await client.get("/api/v1/", params={"api_key": key["key"], "url": "http://a.test/"})
+    assert app.state.in_flight[key["id"]] == 0

@@ -1,19 +1,25 @@
 """Fetch one target URL: plain HTTP with a Chrome TLS fingerprint, or a real Chromium."""
 
 import asyncio
-import ipaddress
-import socket
 import time
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from playwright.async_api import Browser, Playwright, Route, WebSocketRoute, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
-from . import clock
+from . import egress
 from .config import settings
+from .guard import (  # noqa: F401 (re-exports)
+    HOST_CACHE_MAX,
+    ForbiddenTarget,
+    _host_ok,
+    assert_public,
+    resolve,
+    resolve_public,
+)
 
 MAX_REDIRECTS = 10
 # ScrapingBee blocks these resource types when block_resources is true (its default).
@@ -63,10 +69,6 @@ async def within(deadline: float, kind: str, step, *args, **kwargs):
     return task.result()
 
 
-class ForbiddenTarget(Exception):
-    """The target URL is not allowed. The API answers 400."""
-
-
 @dataclass
 class Result:
     status: int
@@ -75,54 +77,6 @@ class Result:
     content_type: str
     text: str | None = None
     headers: dict[str, str] = field(default_factory=dict)
-
-
-# --- Target guard -----------------------------------------------------------
-
-# A host answer expires, so a host that rebinds to a private address is checked again.
-HOST_TTL = 60
-HOST_CACHE_MAX = 10_000
-_host_ok: dict[str, tuple[bool, float]] = {}
-
-
-async def assert_public(url: str) -> None:
-    """Refuse a URL that is not http(s) or that points into a private network.
-
-    The service runs on a home machine. Without this check, a caller could use
-    it to read the home LAN, the tailnet or localhost.
-    """
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ForbiddenTarget(f"only http and https URLs are allowed: {url}")
-    if settings().allow_private:
-        return
-    if not await _is_public_host(parts.hostname):
-        raise ForbiddenTarget(f"the host {parts.hostname} is not a public address")
-
-
-async def resolve(host: str) -> list[str]:
-    """Return the addresses of a host. Tests replace this function to answer DNS."""
-    infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    return [info[4][0] for info in infos]
-
-
-async def _is_public_host(host: str) -> bool:
-    now = clock.now().timestamp()
-    cached = _host_ok.get(host)
-    if cached and cached[1] > now:
-        return cached[0]
-    try:
-        addresses = await resolve(host)
-    except socket.gaierror:
-        # An unknown host fails later as a fetch error, not as a forbidden target.
-        return True
-    ok = all(ipaddress.ip_address(address).is_global for address in addresses)
-    # Insert again at the end, then drop the oldest hosts above the cap.
-    _host_ok.pop(host, None)
-    _host_ok[host] = (ok, now + HOST_TTL)
-    while len(_host_ok) > HOST_CACHE_MAX:
-        del _host_ok[next(iter(_host_ok))]
-    return ok
 
 
 # --- Politeness ---------------------------------------------------------------
@@ -195,27 +149,39 @@ _playwright: Playwright | None = None
 _browser: Browser | None = None
 _browser_lock = asyncio.Lock()
 _browser_slots: asyncio.Semaphore | None = None
+_egress: "egress.EgressProxy | None" = None
 CONTEXT = {"locale": "en-US", "service_workers": "block"}
 
 
 async def _get_browser() -> Browser:
-    global _playwright, _browser
+    global _playwright, _browser, _egress
     async with _browser_lock:
         if _browser is None or not _browser.is_connected():
+            # WebRTC UDP does not go through a proxy, so WebRTC sends no UDP at all.
+            args = ["--webrtc-ip-handling-policy=disable_non_proxied_udp"]
+            if not settings().allow_private:
+                # All traffic goes through the egress proxy. <-loopback> includes loopback.
+                _egress = _egress or await egress.EgressProxy.start()
+                args += [
+                    f"--proxy-server=127.0.0.1:{_egress.port}",
+                    "--proxy-bypass-list=<-loopback>",
+                ]
             _playwright = _playwright or await async_playwright().start()
             _browser = await _playwright.chromium.launch(
-                executable_path=settings().chromium_path or None
+                executable_path=settings().chromium_path or None, args=args
             )
         return _browser
 
 
 async def close_browser() -> None:
-    global _playwright, _browser
+    global _playwright, _browser, _egress
+    if _egress is not None:  # First, so an error in the browser close cannot leak it.
+        await _egress.close()
     if _browser is not None:
         await _browser.close()
     if _playwright is not None:
         await _playwright.stop()
-    _browser = _playwright = None
+    _browser = _playwright = _egress = None
 
 
 async def fetch_browser(

@@ -239,6 +239,7 @@ def launch_problem(name: str, config: Settings) -> dict[str, str] | None:
 
 # A clock before the first release of pyscrap is wrong.
 EARLIEST = datetime(2026, 1, 1, tzinfo=UTC)
+SET_TIME = "Set the system time, for example: sudo timedatectl set-ntp true"
 
 
 def doctor(args: argparse.Namespace) -> int:
@@ -251,11 +252,7 @@ def doctor(args: argparse.Namespace) -> int:
         except (OSError, keyfile.KeyFileError) as exc:
             errors.append(error("fix_failed", str(exc)))
     missing = error("data_dir", f"{config.data_dir} does not exist.", "Run pyscrap doctor --fix.")
-    late = error(
-        "clock",
-        f"The system clock shows {clock.iso(clock.now())}.",
-        "Set the system time, for example: sudo timedatectl set-ntp true",
-    )
+    late = error("clock", f"The system clock shows {clock.iso(clock.now())}.", SET_TIME)
     found = {
         "data_dir": None if config.data_dir.is_dir() else missing,
         "write_access": write_problem(config.data_dir),
@@ -291,11 +288,10 @@ def key_create(args: argparse.Namespace) -> int:
 
 def key_list(args: argparse.Namespace) -> int:
     found, problem = in_db(keys.list_keys)
-    found = found or []
-    text = "\n".join(
-        f"{k['id']} {k['prefix']} {k['name']} revoked={k['revoked_at'] or 'no'}" for k in found
-    )
-    return emit(args.command, args.json, {"keys": found}, [problem] if problem else [], text=text)
+    if problem:
+        return emit(args.command, args.json, {"keys": []}, [problem])
+    rows = [f"{k['id']} {k['prefix']} {k['name']} revoked={k['revoked_at'] or 'no'}" for k in found]
+    return emit(args.command, args.json, {"keys": found}, [], text="\n".join(rows))
 
 
 def key_revoke(args: argparse.Namespace) -> int:

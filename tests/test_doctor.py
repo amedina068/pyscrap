@@ -1,14 +1,8 @@
-import json
-
 import pytest
+from fixtures.cli import run
 
 from pyscrap import cli
 from pyscrap.config import settings
-
-
-def run(capsys, *argv):
-    code = cli.main([*argv, "--json"])
-    return code, json.loads(capsys.readouterr().out)
 
 
 @pytest.fixture
@@ -25,14 +19,8 @@ def no_launch(monkeypatch):
 def test_doctor_fails_without_camoufox(database, no_launch, capsys):
     code, out = run(capsys, "doctor")
     assert code == 1 and out["ok"] is False
-    assert out["data"]["checks"] == {
-        "data_dir": "ok",
-        "write_access": "ok",
-        "chromium": "ok",
-        "camoufox": "fail",
-        "database": "ok",
-        "clock": "ok",
-    }
+    ok = dict.fromkeys(["data_dir", "write_access", "chromium", "database", "clock"], "ok")
+    assert out["data"]["checks"] == {**ok, "camoufox": "fail"}
     [problem] = out["errors"]
     assert problem["code"] == "camoufox" and problem["fix"] == "uv run camoufox fetch"
 

@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from fixtures.cli import run
 
 from pyscrap import cli, db
 from pyscrap.config import settings
@@ -58,25 +59,21 @@ def test_a_sqlite_error_in_boot_exits_1(monkeypatch, capsys):
 
 
 def test_key_create_list_and_revoke(capsys):
-    def run(*argv):
-        code = cli.main([*argv, "--json"])
-        return code, json.loads(capsys.readouterr().out)
-
-    code, created = run("key:create", "--name", "crawler", "--quota", "10")
+    code, created = run(capsys, "key:create", "--name", "crawler", "--quota", "10")
     key = created["data"]
     assert code == 0 and key["key"].startswith("psk_")
-    code, listed = run("key:list")
+    code, listed = run(capsys, "key:list")
     assert key["key"] not in json.dumps(listed) and listed["data"]["keys"][0]["monthly_quota"] == 10
-    assert run("key:revoke", "99")[0] == 2
-    assert run("key:revoke", key["prefix"])[0] == 0
-    code, again = run("key:revoke", str(key["id"]))
+    assert run(capsys, "key:revoke", "99")[0] == 2
+    assert run(capsys, "key:revoke", key["prefix"])[0] == 0
+    code, again = run(capsys, "key:revoke", str(key["id"]))
     assert code == 3 and again["errors"][0]["code"] == "already_revoked"
-    assert run("key:create", "--name", "x", "--quota", "0")[0] == 2
+    assert run(capsys, "key:create", "--name", "x", "--quota", "0")[0] == 2
 
-    run("key:create", "--name", "a")
-    run("key:create", "--name", "b")
+    run(capsys, "key:create", "--name", "a")
+    run(capsys, "key:create", "--name", "b")
     conn = db.connect(settings().data_dir / "pyscrap.db")
     conn.execute("UPDATE api_keys SET prefix = 'psk_same' WHERE revoked_at IS NULL")
     conn.close()
-    code, out = run("key:revoke", "psk_same")
+    code, out = run(capsys, "key:revoke", "psk_same")
     assert code == 2 and out["errors"][0]["code"] == "ambiguous_key"

@@ -5,7 +5,6 @@ See README.md.
 """
 
 import hmac
-import json
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -17,14 +16,9 @@ from fastapi.responses import JSONResponse, Response
 from . import cloudflare, fetch
 from .config import settings
 from .extract import RuleError, extract
+from .params import ParamError, parse_scrape_params
 
 log = logging.getLogger("pyscrap")
-
-# This service reads these ScrapingBee parameters: api_key, url, render_js,
-# wait, wait_for, extract_rules, forward_headers, block_resources, timeout.
-# It ignores the others, so a caller that sends `premium_proxy` or
-# `country_code` still works. This machine has a residential IP in Mexico,
-# and the target sites tested on 2026-12-11 answered it without a proxy.
 
 
 @asynccontextmanager
@@ -35,12 +29,6 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="pyscrap", lifespan=lifespan, docs_url=None, redoc_url=None)
-
-
-def _flag(value: str | None, default: bool) -> bool:
-    if value is None or value == "":
-        return default
-    return value.strip().lower() in ("1", "true", "yes", "on")
 
 
 def _error(status: int, message: str) -> JSONResponse:
@@ -64,21 +52,16 @@ async def scrape(request: Request) -> Response:
     if not _authorized(params.get("api_key")):
         return _error(401, "Invalid api_key")
 
-    url = params.get("url")
-    if not url:
-        return _error(400, "The url parameter is required")
+    try:
+        p = parse_scrape_params(params)
+    except ParamError as exc:
+        return _error(400, str(exc))
+    url, rules, render_js = p.url, p.rules, p.render_js
     host = urlsplit(url).hostname or ""
-
-    rules = None
-    if params.get("extract_rules"):
-        try:
-            rules = json.loads(params["extract_rules"])
-        except json.JSONDecodeError as exc:
-            return _error(400, f"extract_rules is not valid JSON: {exc}")
 
     # ScrapingBee forwards a header named Spb-X to the target as X.
     headers: dict[str, str] = {}
-    if _flag(params.get("forward_headers"), False):
+    if p.forward_headers:
         headers = {
             name[4:]: value
             for name, value in request.headers.items()
@@ -86,17 +69,15 @@ async def scrape(request: Request) -> Response:
         }
 
     timeout = settings().timeout
-    if params.get("timeout", "").isdigit():
-        timeout = min(timeout, int(params["timeout"]) / 1000)
+    if p.timeout is not None:
+        timeout = min(timeout, p.timeout)
 
-    # ScrapingBee renders JavaScript by default. Clients depend on that default.
-    render_js = _flag(params.get("render_js"), True)
     started = time.monotonic()
     await fetch.wait_turn(host)
     page_options = {
-        "wait_for": params.get("wait_for") or None,
-        "wait_ms": min(int(params["wait"]), 35000) if params.get("wait", "").isdigit() else 0,
-        "block_resources": _flag(params.get("block_resources"), True),
+        "wait_for": p.wait_for,
+        "wait_ms": p.wait_ms,
+        "block_resources": p.block_resources,
     }
     try:
         if not render_js:

@@ -9,8 +9,9 @@ type Result = { status: number; headers: Record<string, string>; duration_ms: nu
  * The last run. It is in the query client and not in the page, so a return to the page shows it
  * and blocks a second run. A logout clears the client, and with it the run.
  */
-type Run = { params: Params; started: number; result?: Result; error?: ApiError }
+type Run = { id: number; params: Params; started: number; result?: Result; error?: ApiError }
 const KEY = ['playground']
+let runs = 0
 
 const TEXT = [
   ['url', 'URL', 'The page to scrape. If the URL has no scheme, the page adds https://.', 'url'],
@@ -43,10 +44,11 @@ const running = (run: Run | null | undefined) => !!run && !run.result && !run.er
 /** Start a run, if no run is in progress. The answer of a run that a logout cleared is dropped. */
 function start(client: QueryClient, params: Params) {
   if (running(client.getQueryData<Run>(KEY))) return
-  const run: Run = { params, started: Date.now() }
+  const run: Run = { id: ++runs, params, started: Date.now() }
   client.setQueryData(KEY, run)
+  // Compare the id, not the object. setQueryData can keep a copy of the run and not the run itself.
   const end = (change: Partial<Run>) => {
-    if (client.getQueryData(KEY) === run) client.setQueryData(KEY, { ...run, ...change })
+    if (client.getQueryData<Run>(KEY)?.id === run.id) client.setQueryData(KEY, { ...run, ...change })
   }
   request<Result>('/playground', { method: 'POST', body: params })
     .then((result) => end({ result }), (error: ApiError) => end({ error }))

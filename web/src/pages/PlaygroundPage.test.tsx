@@ -139,3 +139,25 @@ test('a return to the page during a run shows the run, blocks Run, and then show
   page(<PlaygroundPage />)
   expect(screen.queryByText('done')).toBeNull()
 })
+
+test('a run after a run, three times in a row and after a page change, shows each result', async () => {
+  const done = (n: number) => [200, { status: 200, headers: {}, duration_ms: n, body: `body ${n}`,
+    truncated: false, binary: false }] as [number, unknown]
+  const fetch = answers(done(1), done(2), done(3), done(4))
+  const { client, rerender } = renderWithClient(<PlaygroundPage />)
+  const page = (ui: ReactNode) => rerender(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
+  type('URL', 'https://example.com')
+  for (const n of [1, 2, 3, 4]) {
+    if (n === 3) type('URL', 'https://example.com/other')
+    if (n === 4) {
+      page(<h1>Keys</h1>)
+      page(<PlaygroundPage />)
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(`Status 200 in ${n} ms`))
+    expect(screen.getByText(`body ${n}`)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Run' }).getAttribute('aria-disabled')).toBeNull()
+  }
+  expect(fetch).toHaveBeenCalledTimes(4)
+  expect(sent(fetch, 2).url).toBe('https://example.com/other')
+})

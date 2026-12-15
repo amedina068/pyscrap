@@ -3,7 +3,7 @@
 import logging
 import time
 from dataclasses import dataclass, replace
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi.responses import JSONResponse, Response
 
@@ -156,7 +156,8 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
     )
 
     out_headers = {
-        "Spb-resolved-url": result.url,
+        # A header must be ASCII. "%" is safe, so an encoded %XX stays as it is.
+        "Spb-resolved-url": quote(result.url, safe=":/?#[]@!$&'()*+,;=%~"),
         "Spb-initial-status-code": str(result.status),
         "Spb-cost": "0",
         **SANDBOX,

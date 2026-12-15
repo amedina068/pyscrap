@@ -1,6 +1,7 @@
 import errno
 import json
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -111,7 +112,8 @@ def test_a_sqlite_error_in_boot_exits_1(monkeypatch, capsys):
     monkeypatch.setattr(db, "migrate", broken)
     assert cli.main(["serve", "--json"]) == 1
     [problem] = json.loads(capsys.readouterr().out)["errors"]
-    assert problem == {"code": "boot_failed", "message": "disk I/O error", "fix": ""}
+    fix = "Run pyscrap doctor to check the data dir and the database."
+    assert problem == {"code": "boot_failed", "message": "disk I/O error", "fix": fix}
 
 
 def test_key_create_list_and_revoke(capsys):
@@ -156,11 +158,11 @@ def test_a_failed_chromium_path_launch_names_the_path(monkeypatch):
     assert "PYSCRAP_CHROMIUM_PATH=/opt/none/chromium" in fix
 
 
-def test_an_unknown_key_message_shows_8_chars_of_the_ref(capsys):
+def test_a_full_key_error_shows_only_8_chars_of_the_ref(capsys):
     ref = "psk_" + "a1" * 20
     code, out = run(capsys, "key:revoke", ref)
-    assert code == 2 and ref not in out["errors"][0]["message"] + capsys.readouterr().err
-    assert ref[:8] in out["errors"][0]["message"]
+    assert code == 2 and ref not in json.dumps(out) + capsys.readouterr().err
+    assert ref[:8] in out["errors"][0]["fix"]
 
 
 def test_a_new_data_dir_has_mode_700(capsys):
@@ -224,3 +226,100 @@ def test_key_list_prints_one_line_for_each_key(capsys):
     assert cli.main(["key:list"]) == 0
     [line] = capsys.readouterr().out.splitlines()
     assert line.endswith(" x\\u000a99 psk_FAKE admin\\u202e revoked=no")
+
+
+def test_key_revoke_with_a_full_key_names_the_prefix_and_revokes_nothing(capsys):
+    key = run(capsys, "key:create", "--name", "crawler")[1]["data"]
+    code, out = run(capsys, "key:revoke", key["key"])
+    [problem] = out["errors"]
+    assert (code, problem["code"], problem["message"]) == (2, "full_key", "This is a full key.")
+    assert problem["fix"] == f"Use its id or its 8-character prefix: {key['prefix']}."
+    assert key["key"] not in json.dumps(out) + capsys.readouterr().err
+    assert run(capsys, "key:list")[1]["data"]["keys"][0]["revoked_at"] is None
+
+
+@pytest.mark.parametrize(
+    ("argv", "command", "fix"),
+    [
+        (["key:create", "--name", "x", "--quota", "abc"], "key:create", "key:create --help"),
+        (["status", "--bad"], "status", "status --help"),
+        (["nope"], "", "--help"),
+    ],
+)
+def test_an_argparse_error_names_the_command_and_its_help(capsys, argv, command, fix):
+    code, out = run(capsys, *argv)
+    assert (code, out["command"], out["errors"][0]["fix"]) == (2, command, f"Run pyscrap {fix}.")
+
+
+def test_a_limit_that_is_not_a_number_says_so(capsys):
+    message = run(capsys, "key:create", "--name", "x", "--quota", "abc")[1]["errors"][0]["message"]
+    assert message == "argument --quota: Use a whole number, not 'abc'."
+
+
+@pytest.mark.parametrize(
+    ("argv", "fix"),
+    [
+        (["--name", "playground"], "Use a name such as crawler: pyscrap key:create --name crawler"),
+        (["--name", "x", "--quota", "0"], "Use a whole number above 0, or leave out --quota."),
+        (
+            ["--name", "x", "--concurrency", "0"],
+            "Use a whole number above 0, or leave out --concurrency.",
+        ),
+    ],
+)
+def test_a_bad_key_create_input_has_a_fix_for_the_terminal(capsys, argv, fix):
+    assert cli.main(["key:create", *argv]) == 2
+    err = capsys.readouterr().err
+    assert f"  Fix: {fix}" in err and "leave it empty" not in err
+
+
+def test_revoking_a_revoked_key_has_a_fix(capsys):
+    key = run(capsys, "key:create", "--name", "crawler")[1]["data"]
+    run(capsys, "key:revoke", key["prefix"])
+    code, out = run(capsys, "key:revoke", key["prefix"])
+    assert code == 3 and out["errors"][0]["fix"] == "No action is necessary. The key stays revoked."
+
+
+def test_key_revoke_prints_the_name_on_one_line(capsys):
+    key = run(capsys, "key:create", "--name", "a")[1]["data"]
+    conn = db.connect(settings().db_path)
+    conn.execute("UPDATE api_keys SET name = ?", ("x\nfake line",))
+    conn.close()
+    assert cli.main(["key:revoke", key["prefix"]]) == 0
+    assert capsys.readouterr().out == f"Revoked key {key['id']} (x\\u000afake line).\n"
+
+
+def test_status_prints_one_line_for_each_browser(database, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "chromium_present", lambda config: True)
+    monkeypatch.setattr(cli, "camoufox_present", lambda: False)
+    assert cli.main(["status"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "chromium: ready" in lines and "camoufox: not installed" in lines
+    assert not any(line.startswith("browsers") for line in lines)
+
+
+def test_install_with_an_owner_prints_the_login_url(capsys):
+    cli.in_db(lambda conn: owner.create(conn, "not-a-real-hash"))
+    assert cli.main(["install"]) == 0
+    expected = "An owner exists. Log in at http://127.0.0.1:8080/login.\n"
+    assert capsys.readouterr().out == expected
+
+
+def test_key_create_help_describes_each_option(capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["key:create", "--help"])
+    out = capsys.readouterr().out
+    assert re.search(r"--name NAME\s+\w", out)
+
+
+def test_a_failed_doctor_fix_has_a_fix(monkeypatch, capsys):
+    def denied(data_dir):
+        raise PermissionError(13, "Permission denied", str(data_dir / ".secrets"))
+
+    monkeypatch.setattr(keyfile, "load_secret_key", denied)
+    monkeypatch.setattr(cli, "LAUNCHERS", {})
+    errors = run(capsys, "doctor", "--fix")[1]["errors"]
+    [problem] = [item for item in errors if item["code"] == "fix_failed"]
+    assert (
+        problem["fix"] == "Correct the cause in the message, then run pyscrap doctor --fix again."
+    )

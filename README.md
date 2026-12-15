@@ -97,6 +97,8 @@ The quick start binds to `127.0.0.1`. Do not publish port 8080 to the internet, 
 4. Open the setup URL with your HTTPS host in place of `http://localhost:8080`.
 5. To stop the container, use `docker stop -t 30 pyscrap`. pyscrap needs up to 15 s to finish the open requests and write the log.
 
+By default, pyscrap trusts no proxy headers. If you run pyscrap from source behind a reverse proxy on the same host, set `FORWARDED_ALLOW_IPS=127.0.0.1`.
+
 Without `FORWARDED_ALLOW_IPS`, all clients have the IP of the reverse proxy. Then 5 failed logins from anyone lock out the owner for up to 15 minutes. Also, the session cookie loses the `Secure` flag, because pyscrap sees HTTP.
 
 Do not set `FORWARDED_ALLOW_IPS=*`. With `*`, any client can send a false `X-Forwarded-For` header and get around the login limit.
@@ -116,7 +118,7 @@ Do not set `FORWARDED_ALLOW_IPS=*`. With `*`, any client can send a false `X-For
 | `PYSCRAP_LOG_RETENTION_DAYS` | `14` | The days that the request log keeps a row |
 | `PYSCRAP_PROXY_CHECK_URL` | `https://api.ipify.org?format=json` | The URL of the proxy test |
 | `PYSCRAP_CHROMIUM_PATH` | empty (the Playwright Chromium) | Another Chromium binary |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | The reverse proxies that pyscrap trusts |
+| `FORWARDED_ALLOW_IPS` | empty (trust no proxy) | The reverse proxies that pyscrap trusts |
 
 `PYSCRAP_ALLOW_PRIVATE` is for the tests only. It turns off the guard against private targets. Never set it on an instance.
 

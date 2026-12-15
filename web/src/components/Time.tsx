@@ -11,7 +11,8 @@ const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, margi
 export function Time({ iso }: { iso: string }) {
   const utc = iso.replace('T', ' ').replace('Z', ' UTC')
   return (
-    <time dateTime={iso} title={utc}>
+    // The hidden text is positioned in this element. Else it can get out of a scroll box and widen the page.
+    <time dateTime={iso} title={utc} style={{ position: 'relative' }}>
       {new Date(iso).toLocaleString()}<span style={HIDDEN}> ({utc})</span>
     </time>
   )

@@ -1,5 +1,7 @@
 """The log API: keyset pages of request_log and the key labels."""
 
+from urllib.parse import urlsplit
+
 from fastapi import APIRouter, Query, Request
 
 from .. import config, keys, requestlog
@@ -32,7 +34,18 @@ async def page(
     host: str = "",
     errors: bool = False,
 ) -> dict:
+    host = _host(host)
     return await request.app.state.db.read(lambda conn: _page(conn, before, label, host, errors))
+
+
+def _host(text: str) -> str:
+    """The host name as request_log stores it: lowercase, from a URL, with no trailing dot."""
+    text = text.strip()
+    try:
+        name = urlsplit(text if "://" in text else f"//{text}").hostname
+    except ValueError:  # A bad IPv6 literal, for example "[x".
+        return text.lower()
+    return (name or "").rstrip(".")
 
 
 def _page(conn, before: int | None, label: str, host: str, errors: bool) -> dict:

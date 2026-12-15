@@ -5,8 +5,10 @@ import re
 from pathlib import Path
 
 import pytest
+from conftest import TEST_KEY
 
-from pyscrap.params import UNSUPPORTED
+from pyscrap import owner
+from pyscrap.params import UNSUPPORTED, parse_scrape_params
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text()
@@ -97,3 +99,73 @@ def test_the_changelog_says_that_only_the_400_row_returns_400():
     )
     assert "Other ScrapingBee features return 400" not in line
     assert "README 400 row" in line and "Other params are ignored" in line
+
+
+def section(text: str, heading: str) -> str:
+    return text.split(f"## {heading}", 1)[1].split("\n## ", 1)[0]
+
+
+def status_row(status: int) -> str:
+    rows = section(README, "Status codes").splitlines()
+    return next(row for row in rows if row.startswith(f"| {status} |"))
+
+
+BACKSLASH = "The URL has a backslash, a space or a control character. Percent-encode it"
+
+
+@pytest.mark.parametrize(
+    ("params", "status", "documented"),
+    [
+        ({"url": "ftp://example.com/"}, 400, "`only http and https URLs are allowed: <url>`"),
+        ({"url": "http://a\\b.example.com/"}, 400, f"`{BACKSLASH}`"),
+        (
+            {"url": "http://127.0.0.1:1/", "render_js": "false"},
+            500,
+            "`The target could not be read: <reason>`",
+        ),
+    ],
+)
+def test_the_status_table_lists_the_errors_of_the_app(app_client, params, status, documented):
+    answer = app_client.get("/api/v1/", params={"api_key": TEST_KEY, **params})
+    assert answer.status_code == status
+    assert answer.json()["message"].startswith(documented.strip("`").split(":")[0])
+    assert documented in status_row(status)
+
+
+def test_the_status_table_lists_the_json_errors_of_unknown_routes(app_client):
+    assert app_client.get("/api/v2/").status_code == 404
+    assert app_client.post("/api/v1/").status_code == 405
+    assert "404, 405" in section(README, "Status codes")
+
+
+def test_the_readme_describes_each_admin_page_and_the_login_url():
+    labels = re.findall(r"label: '(\w+)'", (ROOT / "web/src/App.tsx").read_text())
+    pages = section(README, "Admin pages")
+    assert labels and all(f"**{label}**" in pages for label in labels)
+    assert "http://localhost:8080/login" in pages
+
+
+def test_the_docs_give_the_password_rule_and_the_setup_url_rule():
+    rule = f"{owner.MIN_PASSWORD} to {owner.MAX_PASSWORD} characters"
+    assert rule in README and "only spaces" in README
+    install = (ROOT / "INSTALL.md").read_text()
+    for text in (README, install):
+        assert "older setup URL stops working" in text
+
+
+def test_the_docs_give_the_timeout_rule_of_the_code():
+    assert parse_scrape_params({"url": "https://example.com", "timeout": "999"}).timeout is None
+    assert parse_scrape_params({"url": "https://example.com", "timeout": "1000"}).timeout == 1
+    assert "A `timeout` below 1000 is ignored" in README
+
+
+def test_a_server_behind_a_named_proxy_sets_the_allowed_hosts():
+    assert "PYSCRAP_ALLOWED_HOSTS" in section(README, "Run on a server")
+    assert "PYSCRAP_ALLOWED_HOSTS" in section(README, "Upgrade")
+
+
+def test_the_docs_do_not_keep_the_old_forward_headers_redirect_limit():
+    security = (ROOT / "SECURITY.md").read_text()
+    assert "Chromium also sends the headers" not in README
+    assert "after a redirect" not in security
+    assert "a redirect hop gets no forwarded header" in README

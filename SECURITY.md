@@ -25,7 +25,6 @@ These problems are in scope:
 These problems are not in scope:
 
 - Targets that a proxy from the pool resolves. The README documents this limit.
-- A forwarded header that Chromium sends after a redirect to another host with `render_js=true`. The README documents this limit.
 - The setup URL in the container log. pyscrap prints it there by design while no owner exists.
 - An instance with `PYSCRAP_ALLOW_PRIVATE=true`. This setting is for the tests only, and it turns off the guard.
 - Problems in an instance that you do not own. Test on your own instance only.

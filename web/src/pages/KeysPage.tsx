@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { request, type ApiError } from '../api'
 import { Dialog } from '../components/Dialog'
 import { Time } from '../components/Time'
+import { useOnce } from '../useOnce'
 
 type Key = { id: number; name: string; prefix: string; monthly_quota: number | null
   max_concurrency: number | null; revoked_at: string | null; last_used_at: string | null; used: number }
@@ -14,19 +15,6 @@ const POSITIVE = 'Use a whole number above 0, or leave it empty.'
 const HINTS: Partial<Record<keyof Form, string>> = {
   monthly_quota: 'The number of API calls in one UTC month. Leave it empty for no limit.',
   max_concurrency: 'The number of requests that can run at the same time. Leave it empty for no limit.',
-}
-
-/**
- * Run one action at a time: a second click before the answer does nothing. The button gets
- * aria-disabled and not disabled, because a disabled button loses the focus.
- */
-function useOnce() {
-  const busy = useRef(false)
-  return (run: () => Promise<unknown>) => {
-    if (busy.current) return
-    busy.current = true
-    run().catch(() => {}).finally(() => { busy.current = false }) // onError shows the error.
-  }
 }
 
 /** The usage of a key starts again at 0 on the first day of the next UTC month. */

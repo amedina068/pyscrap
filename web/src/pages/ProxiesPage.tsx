@@ -3,6 +3,7 @@ import { useRef, useState, type InputHTMLAttributes } from 'react'
 import { request, type ApiError } from '../api'
 import { Dialog } from '../components/Dialog'
 import { Time } from '../components/Time'
+import { useOnce } from '../useOnce'
 
 type Proxy = {
   id: number; label: string; display: string; country: string | null; premium: boolean
@@ -12,19 +13,6 @@ type Proxy = {
 type Check = { ok: boolean; exit_ip: string | null; latency_ms: number; reason: string | null }
 /** Close a dialog. A message goes to the status line. */
 type Close = (message?: string) => void
-
-/**
- * Run one action at a time: a second click before the answer does nothing. The button gets
- * aria-disabled and not disabled, because a disabled button loses the focus.
- */
-function useOnce() {
-  const busy = useRef(false)
-  return (run: () => Promise<unknown>) => {
-    if (busy.current) return
-    busy.current = true
-    run().catch(() => {}).finally(() => { busy.current = false }) // onError shows the error.
-  }
-}
 
 export function ProxiesPage() {
   const client = useQueryClient()

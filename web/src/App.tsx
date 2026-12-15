@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type MouseEvent } from 'react'
 import { checkSession, logout, setupStatus } from './api'
 import { KeysPage } from './pages/KeysPage'
-import { LoginPage } from './pages/LoginPage'
+import { LoginPage, loginNext } from './pages/LoginPage'
 import { LogPage } from './pages/LogPage'
 import { PlaygroundPage } from './pages/PlaygroundPage'
 import { ProxiesPage } from './pages/ProxiesPage'
@@ -20,12 +20,19 @@ const pages = [
 export function App() {
   const path = useRoute()
   // The owner does not go away while the app runs, so setup-status needs no refetch.
-  const status = useQuery({ queryKey: ['setup-status'], queryFn: setupStatus, staleTime: Infinity })
+  const status = useQuery({
+    queryKey: ['setup-status'],
+    queryFn: () => setupStatus(),
+    staleTime: Infinity,
+  })
   const needsSetup = status.data?.needs_setup
-  // After setup, the probe sends a visitor without a session to the login page.
-  const enabled = needsSetup === false && path !== '/login'
-  const session = useQuery({ queryKey: ['session'], queryFn: checkSession, enabled })
-  const target = needsSetup ? '/setup' : ['/', '/setup'].includes(path) ? '/keys' : path
+  // After setup, the probe sends a visitor without a session to the login page. On the login
+  // page, a good session goes on to the next page.
+  const session = useQuery({ queryKey: ['session'], queryFn: checkSession, enabled: needsSetup === false })
+  const target = needsSetup ? '/setup'
+    : ['/', '/setup'].includes(path) ? '/keys'
+    : path === '/login' && session.data ? loginNext()
+    : path
   useEffect(() => {
     if (needsSetup !== undefined && target !== path) navigate(target, true)
   }, [needsSetup, target, path])
@@ -38,7 +45,7 @@ export function App() {
   // A failed refetch keeps the old data. Then the page stays, and no Retry page replaces it.
   if (status.data === undefined) return <Boot error={status.error} retry={status.refetch} />
   if (needsSetup) return <SetupPage />
-  if (path === '/login') return <LoginPage />
+  if (path === '/login') return session.isPending ? <Boot error={null} retry={session.refetch} /> : <LoginPage />
   if (session.data === undefined) return <Boot error={session.error} retry={session.refetch} />
   return <Shell path={path} />
 }
@@ -77,7 +84,7 @@ function Shell({ path }: { path: string }) {
               {label}
             </a>
           ))}
-          <button type="button" onClick={logOut}>Log out</button>
+          <button type="button" onClick={logOut}>Log out on all devices</button>
         </nav>
         {error && <p role="alert">{error}</p>}
       </header>

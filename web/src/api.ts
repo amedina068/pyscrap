@@ -31,8 +31,11 @@ export async function request<T = void>(
     throw new ApiError(0, 'Cannot reach the server.')
   }
   if (response.status === 401 && redirect && location.pathname !== '/login') {
+    // A 401 after a good session probe means that the session ended, so the login page says so.
+    const reason = queryClient.getQueryData(['session']) === true ? '&reason=expired' : ''
     queryClient.clear() // No data of the ended session stays readable, for example after Back.
-    navigate(`/login?next=${encodeURIComponent(location.pathname + location.search)}`, true)
+    const next = encodeURIComponent(location.pathname + location.search)
+    navigate(`/login?next=${next}${reason}`, true)
   }
   if (!response.ok) {
     const error = await response.json().catch(() => ({}))
@@ -43,8 +46,13 @@ export async function request<T = void>(
 }
 
 // The setup and login calls show their own 401 and 403, so they do not redirect.
-export const setupStatus = () =>
-  request<{ needs_setup: boolean }>('/setup/status', { redirect: false })
+// With a token, the answer also says if the setup form can use it, and why not.
+export type SetupStatus = { needs_setup: boolean; token_ok?: boolean; message?: string }
+export const setupStatus = (token?: string) =>
+  request<SetupStatus>(
+    token === undefined ? '/setup/status' : `/setup/status?token=${encodeURIComponent(token)}`,
+    { redirect: false },
+  )
 export const setup = (token: string, password: string) =>
   request('/setup', { method: 'POST', body: { token, password }, redirect: false })
 export const login = (password: string) =>

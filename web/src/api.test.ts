@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'vitest'
-import { ApiError, login, queryClient, request } from './api'
+import { ApiError, login, queryClient, request, setupStatus } from './api'
 import { answers } from './testing'
 import { safeNext } from './useRoute'
 
@@ -18,6 +18,13 @@ test('a private 401 goes to the login page with the path as next', async () => {
   expect(location.pathname + location.search).toBe('/login?next=%2Fkeys%3Fpage%3D2')
   const init = expect.objectContaining({ credentials: 'same-origin' })
   expect(fetch).toHaveBeenCalledWith('/admin/api/keys', init)
+})
+
+test('a 401 in a known session says that the session ended', async () => {
+  answers([401, { message: 'Log in first.', field: '' }])
+  queryClient.setQueryData(['session'], true)
+  await expect(request('/keys')).rejects.toMatchObject({ status: 401 })
+  expect(location.pathname + location.search).toBe('/login?next=%2Fkeys%3Fpage%3D2&reason=expired')
 })
 
 test('a login 401 shows its message and does not redirect', async () => {
@@ -51,4 +58,14 @@ test('safeNext works in a browser without URL.parse', () => {
   Object.defineProperty(URL, 'parse', { value: undefined, configurable: true })
   expect(safeNext('/log?x=1')).toBe('/log?x=1')
   expect(safeNext('//[')).toBe('/keys')
+})
+
+test('the setup status sends the token of the link', async () => {
+  const fetch = answers([200, { needs_setup: true, token_ok: true }], [200, { needs_setup: true }])
+  await setupStatus('a b')
+  await setupStatus()
+  expect(fetch.mock.calls.map((call) => call[0])).toEqual([
+    '/admin/api/setup/status?token=a%20b',
+    '/admin/api/setup/status',
+  ])
 })

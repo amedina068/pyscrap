@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 
 import httpx
 import pytest
@@ -103,14 +104,41 @@ def test_admin_answers_have_one_error_shape_and_no_store(app_client, caplog):
     assert app_client.get("/setup").headers["cache-control"] == "no-store"
 
 
-async def test_10_concurrent_wrong_logins_run_scrypt_5_times(owned, monkeypatch):
-    verify, calls = owner.verify_password, []
-    monkeypatch.setattr(owner, "verify_password", lambda *args: calls.append(1) or verify(*args))
+async def test_10_concurrent_wrong_logins_run_scrypt_5_times_2_at_once(owned, monkeypatch):
+    verify, calls, running = owner.verify_password, [], []
+
+    def counted(*args):
+        running.append(1)
+        calls.append(len(running))
+        time.sleep(0.05)
+        running.pop()
+        return verify(*args)
+
+    monkeypatch.setattr(owner, "verify_password", counted)
     transport = httpx.ASGITransport(app=owned.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         tries = [login(client, "wrong password") for _ in range(10)]
         codes = sorted(answer.status_code for answer in await asyncio.gather(*tries))
-    assert (codes, len(calls)) == ([401] * 5 + [429] * 5, 5)
+    assert (codes, len(calls), max(calls)) == ([401] * 5 + [429] * 5, 5, 2)
+
+
+async def login_from(app, ip: str, password: str = "wrong password") -> int:
+    transport = httpx.ASGITransport(app=app, client=(ip, 50000))
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        return (await login(client, password)).status_code
+
+
+@pytest.mark.parametrize(
+    ("five", "same", "other"),
+    [
+        ([f"2001:db8::{n}" for n in range(1, 6)], "2001:db8::ffff:6", "2001:db8:0:1::1"),
+        (["::ffff:192.0.2.6"] * 5, "192.0.2.6", "192.0.2.7"),
+    ],
+)
+async def test_the_limiter_groups_ipv6_by_64_and_mapped_ipv4_as_ipv4(owned, five, same, other):
+    assert [await login_from(owned.app, ip) for ip in five] == [401] * 5
+    assert await login_from(owned.app, same, PASSWORD) == 429
+    assert await login_from(owned.app, other, PASSWORD) == 204
 
 
 def test_a_login_or_setup_that_overlaps_owner_reset_gets_an_ended_session(app_client, monkeypatch):

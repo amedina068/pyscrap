@@ -15,6 +15,8 @@ public.add_api_route("/setup/status", setup.setup_status, methods=["GET"])
 public.add_api_route("/setup", setup.setup, methods=["POST"])
 for module in (keys, log, playground, proxies):
     private.include_router(module.router)
+# Each scrypt call holds a worker thread. The limit keeps threads free for the scrape API.
+SCRYPT_SLOTS = asyncio.Semaphore(2)
 
 
 class LoginBody(BaseModel):
@@ -24,15 +26,18 @@ class LoginBody(BaseModel):
 @public.post("/login")
 async def login(body: LoginBody, request: Request) -> Response:
     # uvicorn sets the client from the forwarded headers only for FORWARDED_ALLOW_IPS.
-    ip = request.client.host if request.client else ""
+    ip = auth.client_key(request.client.host if request.client else "")
     failures = request.app.state.login_failures
     if auth.blocked(failures, ip):
         raise HTTPException(429, auth.problem(auth.TOO_MANY))
     auth.add_failure(failures, ip)  # Before the first await, so concurrent tries count.
     stored, epoch = await request.app.state.db.read(owner.credentials)
     # The cheap checks come first, so a password of the wrong length never runs scrypt.
-    fits = stored is not None and owner.MIN_PASSWORD <= len(body.password) <= owner.MAX_PASSWORD
-    if not (fits and await asyncio.to_thread(owner.verify_password, body.password, stored)):
+    ok = stored is not None and owner.MIN_PASSWORD <= len(body.password) <= owner.MAX_PASSWORD
+    if ok:
+        async with SCRYPT_SLOTS:
+            ok = await asyncio.to_thread(owner.verify_password, body.password, stored)
+    if not ok:
         raise HTTPException(401, auth.problem("Wrong password.", "password"))
     failures.get(ip, [None]).pop()  # The cap can drop the IP while scrypt runs.
     response = Response(status_code=204)

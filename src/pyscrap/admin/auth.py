@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 from datetime import datetime, timedelta
 from typing import Annotated
@@ -37,6 +38,20 @@ async def check_origin(request: Request) -> None:
         netloc = urlsplit(request.headers.get("origin", "")).netloc.lower()
         if not netloc or netloc != request.headers.get("host", "").lower():
             raise HTTPException(403, BAD_ORIGIN)
+
+
+def client_key(host: str) -> str:
+    """The limiter key: the /64 network of an IPv6 client, else the address."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(address, ipaddress.IPv4Address):
+        return host
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    # One IPv6 client usually gets a whole /64, so a new address is not a new client.
+    return str(ipaddress.IPv6Network((int(address), 64), strict=False))
 
 
 def _recent(failures: dict[str, list[datetime]], ip: str) -> list[datetime]:

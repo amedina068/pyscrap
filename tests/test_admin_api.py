@@ -1,4 +1,4 @@
-"""The admin API: keys, proxies, log, and playground (PRD T-051 to T-053)."""
+"""The admin API: keys, proxies, log, and playground (PRD T-051 to T-054)."""
 
 import hashlib
 import threading
@@ -7,12 +7,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi.responses import Response
 from fixtures.forward_proxy import ForwardProxy
 
 from pyscrap import db, fetch, owner, proxies, requestlog
-from pyscrap.admin import log
+from pyscrap.admin import log, playground
 from pyscrap.admin import proxies as proxies_api
 from pyscrap.config import settings
+from pyscrap.scrape import Outcome
 
 ORIGIN = {"origin": "http://testserver"}
 PASSWORD = "proxy-pw-S3CRET"
@@ -173,3 +175,44 @@ def test_the_log_sql_uses_the_pinned_index(database, filters, plan):
     sql, args = log.query(**filters)
     conn = db.connect(database.path)
     assert [row[3] for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}", args)] == [plan]
+
+
+def test_the_playground_scrapes_with_its_label_and_no_usage(admin, target, monkeypatch):
+    run = admin.post(
+        "/admin/api/playground", json={"url": f"{target.url}/html", "render_js": False}
+    )
+    assert (run.json()["status"], run.json()["binary"], run.json()["truncated"]) == (
+        200,
+        False,
+        False,
+    )
+    assert "Hello fixture" in run.json()["body"] and run.json()["duration_ms"] >= 0
+    assert run.json()["headers"]["spb-initial-status-code"] == "200"
+    binary = admin.post(
+        "/admin/api/playground", json={"url": f"{target.url}/binary", "render_js": "0"}
+    )
+    assert binary.json()["binary"] and binary.json()["body"].startswith("The target sent 256 bytes")
+    refused = admin.post(
+        "/admin/api/playground", json={"url": "https://example.com", "screenshot": True}
+    )
+    assert (refused.status_code, refused.json()["message"]) == (
+        400,
+        "screenshot is not supported by this server",
+    )
+    admin.portal.call(requestlog.drain)
+    assert len(admin.get("/admin/api/log", params={"label": "playground"}).json()["rows"]) == 2
+    conn = db.connect(settings().db_path)
+    assert conn.execute("SELECT COUNT(*) FROM key_usage").fetchone() == (0,)
+    big = Outcome(Response(b"a" * 3_000_000, media_type="text/plain"), True, "ok", "http")
+    monkeypatch.setattr(playground, "run_scrape", AsyncMock(return_value=big))
+    cut = admin.post("/admin/api/playground", json={"url": "https://example.com"}).json()
+    assert (len(cut["body"]), cut["truncated"]) == (playground.MAX_BODY, True)
+
+
+def test_the_playground_keeps_the_ssrf_guard(admin, target, monkeypatch):
+    monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "false")
+    settings.cache_clear()
+    run = admin.post(
+        "/admin/api/playground", json={"url": f"{target.url}/html", "render_js": False}
+    )
+    assert (run.json()["status"], target.requests) == (400, [])

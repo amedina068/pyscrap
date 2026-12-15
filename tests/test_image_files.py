@@ -1,5 +1,7 @@
 """Static checks of the container files. scripts/image-smoke.sh runs the image itself."""
 
+import re
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -51,8 +53,16 @@ def test_install_dry_run_prints_the_localhost_bind():
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
-def check_version(tag: str, output: Path, ref_type: str = "tag") -> subprocess.CompletedProcess:
-    script = ROOT / "scripts" / "check-version.sh"
+def check_version(
+    tag: str, output: Path, ref_type: str = "tag", contact: str = "conduct@example.com"
+) -> subprocess.CompletedProcess:
+    """Run check-version.sh in a copy of the tree, so the real CoC contact does not matter."""
+    tree = output.parent / "tree"
+    (tree / "scripts").mkdir(parents=True)
+    shutil.copy2(ROOT / "scripts" / "check-version.sh", tree / "scripts")
+    shutil.copy2(ROOT / "pyproject.toml", tree)
+    (tree / "CODE_OF_CONDUCT.md").write_text(f"To report misconduct, write to {contact}.")
+    script = tree / "scripts" / "check-version.sh"
     env = {"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(output), "GITHUB_REF_TYPE": ref_type}
     return subprocess.run([script, tag], capture_output=True, text=True, env=env)
 
@@ -72,8 +82,43 @@ def test_check_version_fails_on_another_tag(tmp_path):
     assert not (tmp_path / "output").exists()
 
 
+def test_check_version_fails_while_the_coc_contact_is_a_placeholder(tmp_path):
+    result = check_version(f"v{VERSION}", tmp_path / "output", contact="MAINTAINER-CONTACT")
+    assert result.returncode == 1
+    assert "CODE_OF_CONDUCT.md has the placeholder MAINTAINER-CONTACT." in result.stderr
+    assert "Fix: write the maintainer contact in place of MAINTAINER-CONTACT" in result.stderr
+    assert not (tmp_path / "output").exists()
+
+
 def test_check_version_fails_on_a_branch_with_a_tag_name(tmp_path):
     result = check_version(f"v{VERSION}", tmp_path / "output", ref_type="branch")
     assert result.returncode == 1
     assert f"v{VERSION} is a branch, not a tag." in result.stderr
     assert not (tmp_path / "output").exists()
+
+
+def test_the_compat_smoke_runs_every_browser_test_and_fails_on_a_missing_browser():
+    smoke = (ROOT / "scripts" / "image-smoke.sh").read_text()
+    assert "-e PYSCRAP_REQUIRE_BROWSERS=1" in smoke
+    assert "pytest -q -p no:cacheprovider -m browser tests" in smoke
+
+
+def test_ci_local_fails_in_ci_when_npm_is_missing(tmp_path):
+    # Stub the other tools, so that only npm is missing. Do not link /usr/bin, it has npm.
+    for tool in ("uv", "shellcheck", "actionlint"):
+        (tmp_path / tool).write_text("#!/bin/sh\nexit 0\n")
+        (tmp_path / tool).chmod(0o755)
+    for tool in ("bash", "dirname"):
+        (tmp_path / tool).symlink_to(f"/usr/bin/{tool}")
+    env = {"PATH": str(tmp_path), "CI": "true"}
+    result = subprocess.run(
+        [ROOT / "scripts" / "ci-local.sh"], capture_output=True, text=True, env=env
+    )
+    assert result.returncode == 1
+    assert "npm is missing, so the web checks did not run." in result.stderr
+
+
+def test_ci_pins_node_22_by_commit_sha():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert re.search(r"uses: actions/setup-node@[0-9a-f]{40} #", ci)
+    assert "node-version: 22\n" in ci

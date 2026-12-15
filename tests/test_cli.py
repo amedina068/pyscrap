@@ -2,11 +2,13 @@ import errno
 import json
 import os
 import signal
+import socket
 import sqlite3
 import stat
 import subprocess
 import sys
 
+import httpx
 import pytest
 from fixtures.cli import run
 
@@ -26,8 +28,10 @@ def test_bad_input_exits_2_with_one_json_object(argv, capsys):
     assert out["errors"][0]["code"] == "bad_input"
 
 
-def test_ctrl_c_stops_serve_without_a_traceback(tmp_path):
-    env = {**os.environ, "PYSCRAP_PORT": "0", "PYSCRAP_DATA_DIR": str(tmp_path / "data")}
+def start_serve(tmp_path, port: int = 0) -> subprocess.Popen:
+    """Start serve in a new process. Return when the ready line prints."""
+    env = {**os.environ, "PYSCRAP_PORT": str(port), "PYSCRAP_DATA_DIR": str(tmp_path / "data")}
+    env.pop("FORWARDED_ALLOW_IPS", None)
     code = "import sys; from pyscrap.cli import main; sys.exit(main())"
     server = subprocess.Popen(
         [sys.executable, "-c", code], cwd=tmp_path, env=env, stderr=subprocess.PIPE, text=True
@@ -36,9 +40,35 @@ def test_ctrl_c_stops_serve_without_a_traceback(tmp_path):
     while not lines or not lines[-1].startswith("✓"):
         lines.append(server.stderr.readline())
         assert lines[-1], "serve stopped before it was ready"
+    return server
+
+
+def test_ctrl_c_stops_serve_without_a_traceback(tmp_path):
+    server = start_serve(tmp_path)
     server.send_signal(signal.SIGINT)
     rest = server.communicate(timeout=30)[1]
     assert "Traceback" not in rest and server.returncode == 0
+
+
+def test_serve_trusts_no_forwarded_header_by_default(tmp_path):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = start_serve(tmp_path, port)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        codes = [
+            httpx.post(
+                f"{base}/admin/api/login",
+                json={"password": "wrong-password"},
+                headers={"origin": base, "x-forwarded-for": f"203.0.113.{n}"},
+            ).status_code
+            for n in range(6)
+        ]
+    finally:
+        server.send_signal(signal.SIGINT)
+        server.communicate(timeout=30)
+    assert codes == [401] * 5 + [429]
 
 
 def test_a_read_only_parent_gets_a_fix_for_the_parent(monkeypatch, tmp_path, capsys):

@@ -1,12 +1,19 @@
 """Checks for the test harness in conftest.py and tests/fixtures/target.py."""
 
 import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import httpx
+import pytest
 from conftest import TEST_KEY
 
 from pyscrap import clock, cloudflare, fetch
 from pyscrap.config import settings
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 # The next two tests run in file order. The second one fails if the
@@ -71,3 +78,20 @@ def test_live_server_scrapes_target(live_server, target):
     assert response.status_code == 200
     assert response.headers["Spb-resolved-url"] == f"{target.url}/html"
     assert "Hello fixture" in response.text
+
+
+@pytest.mark.parametrize("required", [False, True])
+def test_a_missing_browser_skips_unless_the_browsers_are_required(tmp_path, required):
+    env = {**os.environ, "PYSCRAP_CHROMIUM_PATH": str(tmp_path / "no-chromium")}
+    if required:
+        env["PYSCRAP_REQUIRE_BROWSERS"] = "1"
+    run = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-m", "browser"]
+        + ["tests/compat/test_compat_api.py"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert "browser not found: Chromium" in run.stdout + run.stderr
+    assert (run.returncode != 0, "skipped" in run.stdout) == (required, not required), run.stdout

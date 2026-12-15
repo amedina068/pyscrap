@@ -89,3 +89,11 @@ def test_the_nginx_block_passes_the_host_and_outlasts_the_scrape_timeout():
         assert line in block
     assert int(re.search(r"PYSCRAP_TIMEOUT` \| `(\d+)`", README)[1]) < 150
     assert "Caddy" in section and "reverse_proxy 127.0.0.1:8080" in section
+
+
+def test_the_changelog_says_that_only_the_400_row_returns_400():
+    line = next(
+        x for x in (ROOT / "CHANGELOG.md").read_text().splitlines() if "**Scrape API**" in x
+    )
+    assert "Other ScrapingBee features return 400" not in line
+    assert "README 400 row" in line and "Other params are ignored" in line

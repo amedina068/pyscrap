@@ -8,7 +8,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ### Added
 
-- **Scrape API** at `/api/v1/` with the ScrapingBee HTML API contract for the params in the README table. Other ScrapingBee features return 400.
+- **Scrape API** at `/api/v1/` with the ScrapingBee HTML API contract for the params in the README table. Only the params in the README 400 row return 400. Other params are ignored.
 - **API keys** in SQLite, with an optional monthly quota and an optional limit of requests in flight.
 - **Request log** with one row for each scrape and a retention setting.
 - **Proxy pool** with a country, a premium flag, a connection test and URLs encrypted at rest.

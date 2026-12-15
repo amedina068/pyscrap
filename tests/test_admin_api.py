@@ -1,14 +1,15 @@
-"""The admin API: keys, proxies, log, and playground (PRD T-051 to T-054)."""
+"""The admin API: keys, proxies, log, and playground (PRD T-051 to T-053)."""
 
 import hashlib
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import AsyncMock
 
 import pytest
 from fixtures.forward_proxy import ForwardProxy
 
-from pyscrap import db, owner, proxies, requestlog
+from pyscrap import db, fetch, owner, proxies, requestlog
 from pyscrap.admin import log
 from pyscrap.admin import proxies as proxies_api
 from pyscrap.config import settings
@@ -35,17 +36,14 @@ def test_keys_show_the_prefix_and_usage_never_the_hash(admin):
     listed = admin.get("/admin/api/keys")
     assert key not in listed.text and hashlib.sha256(key.encode()).hexdigest() not in listed.text
     [row] = listed.json()
-    assert [row[k] for k in ("prefix", "used", "monthly_quota", "revoked_at")] == [
-        key[:8],
-        1,
-        100,
-        None,
-    ]
+    fields = [row[k] for k in ("prefix", "used", "monthly_quota", "revoked_at")]
+    assert fields == [key[:8], 1, 100, None]
     assert admin.post(f"/admin/api/keys/{key_id}/revoke").status_code == 204
     assert admin.get("/admin/api/keys").json()[0]["revoked_at"] is not None
     missing = admin.post("/admin/api/keys/99/revoke")
     assert (missing.status_code, missing.json()["message"]) == (404, "No key has the id 99.")
     assert admin.post("/admin/api/keys", json={"name": " "}).json()["field"] == "name"
+    assert admin.post("/admin/api/keys/-1/revoke").status_code == 422
 
 
 @pytest.fixture
@@ -115,6 +113,18 @@ def test_a_proxy_test_stores_ok_the_exit_ip_or_a_reason(
     assert PASSWORD not in tested.text
     [row] = admin.get("/admin/api/proxies").json()
     assert (row["last_check_ok"], row["last_exit_ip"], row["last_check_error"]) == result
+
+
+@pytest.mark.parametrize(
+    "text, reason",
+    [
+        ("curl: (7) Failed to connect to 127.0.0.1 port 40712", "Connection refused"),
+        ("curl: (7) CONNECT tunnel failed, response 407.", "Proxy authentication failed"),
+    ],
+)
+async def test_the_curl_text_gives_the_reason(monkeypatch, text, reason):
+    monkeypatch.setattr(fetch, "fetch_http", AsyncMock(side_effect=fetch.FetchError(text)))
+    assert await proxies_api._check(None, "http://example.com") == (None, reason)
 
 
 ROW = {

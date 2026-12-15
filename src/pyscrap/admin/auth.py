@@ -5,9 +5,10 @@ import hashlib
 import hmac
 import json
 from datetime import datetime, timedelta
+from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Path, Request, Response
 
 from .. import clock, config, owner
 from ..config import Settings
@@ -20,6 +21,8 @@ TOO_MANY = "Too many failed attempts. Try again in 15 minutes."
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=15)
 MAX_CLIENTS = 10_000
+MAX_INT = 2**63 - 1  # The SQLite INTEGER limit. A larger int gives OverflowError.
+Id = Annotated[int, Path(ge=1, le=MAX_INT)]
 
 
 def config_of(app: FastAPI) -> Settings:

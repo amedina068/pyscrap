@@ -25,7 +25,7 @@ def query(before: int | None = None, label: str = "", host: str = "", errors: bo
 @router.get("/log")
 async def page(
     request: Request,
-    before: int | None = Query(None, ge=1),
+    before: int | None = Query(None, ge=1, le=auth.MAX_INT),
     label: str = "",
     host: str = "",
     errors: bool = False,

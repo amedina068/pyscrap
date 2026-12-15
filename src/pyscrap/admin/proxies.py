@@ -24,6 +24,9 @@ class ProxyBody(BaseModel):
     url: str | None = None  # An edit with no url keeps the URL.
     country: str | None = None
     premium: bool = False
+
+
+class ProxyChange(ProxyBody):
     enabled: bool = True
 
 
@@ -61,7 +64,7 @@ async def add(body: ProxyBody, request: Request) -> dict:
 
 
 @router.put("/proxies/{proxy_id}")
-async def edit(proxy_id: int, body: ProxyBody, request: Request) -> dict:
+async def edit(proxy_id: auth.Id, body: ProxyChange, request: Request) -> dict:
     args = (body.label, body.country, body.premium, body.enabled, body.url)
     with _url_errors():
         await proxies.edit(request.app.state.db, proxy_id, *args)
@@ -69,13 +72,13 @@ async def edit(proxy_id: int, body: ProxyBody, request: Request) -> dict:
 
 
 @router.delete("/proxies/{proxy_id}", status_code=204)
-async def delete(proxy_id: int, request: Request) -> None:
+async def delete(proxy_id: auth.Id, request: Request) -> None:
     if not await proxies.delete(request.app.state.db, proxy_id):
         raise _missing(proxy_id)
 
 
 @router.post("/proxies/{proxy_id}/test")
-async def test(proxy_id: int, request: Request) -> dict:
+async def test(proxy_id: auth.Id, request: Request) -> dict:
     """Fetch proxy_check_url through the proxy. Store and return the result, never the body."""
     database = request.app.state.db
     sql = "SELECT url_encrypted FROM proxies WHERE id = ?"
@@ -87,9 +90,9 @@ async def test(proxy_id: int, request: Request) -> dict:
     started = time.monotonic()
     check_url = auth.config_of(request.app).proxy_check_url
     exit_ip, reason = await _check(fetch.Proxy(proxy_id, url), check_url)
+    latency = round((time.monotonic() - started) * 1000)
     values = (clock.iso(clock.now()), exit_ip is not None, reason, exit_ip, proxy_id)
     await database.write(lambda conn: conn.execute(SAVE_CHECK, values))
-    latency = round((time.monotonic() - started) * 1000)
     return {"ok": exit_ip is not None, "exit_ip": exit_ip, "latency_ms": latency, "reason": reason}
 
 
@@ -102,7 +105,7 @@ async def _check(proxy: fetch.Proxy, check_url: str) -> tuple[str | None, str | 
     except fetch.FetchError as exc:  # wrap_error already hid the password.
         if exc.kind == fetch.TIMEOUT:
             return None, f"Timed out after {CHECK_TIMEOUT:g} s"
-        if "407" in str(exc):  # An HTTPS check URL: the CONNECT got 407.
+        if "response 407" in str(exc):  # curl: "CONNECT tunnel failed, response 407"
             return None, AUTH_FAILED
         # curl error 7: the proxy did not accept the connection.
         return None, "Connection refused" if "curl: (7)" in str(exc) else str(exc)

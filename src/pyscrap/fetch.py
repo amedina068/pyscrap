@@ -1,6 +1,7 @@
 """Fetch one target URL: plain HTTP with a Chrome TLS fingerprint, or a real Chromium."""
 
 import asyncio
+import contextlib
 import time
 from dataclasses import dataclass, field
 from urllib.parse import unquote, urljoin, urlsplit
@@ -9,6 +10,7 @@ from curl_cffi import CurlECode, CurlOpt
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from playwright.async_api import Browser, Playwright, Route, WebSocketRoute, async_playwright
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from . import egress
@@ -171,12 +173,6 @@ def forwardable(name: str) -> bool:
 _http_slots: asyncio.Semaphore | None = None
 
 
-def http_slots() -> asyncio.Semaphore:
-    global _http_slots
-    _http_slots = _http_slots or asyncio.Semaphore(settings().http_concurrency)
-    return _http_slots
-
-
 async def fetch_http(
     url: str,
     headers: dict[str, str],
@@ -185,8 +181,11 @@ async def fetch_http(
     impersonate: str = "chrome",
     proxy: Proxy | None = None,
 ) -> Result:
+    global _http_slots
+    _http_slots = _http_slots or asyncio.Semaphore(settings().http_concurrency)
+
     deadline = time.monotonic() + timeout  # One deadline for all the redirects.
-    async with http_slots(), AsyncSession(impersonate=impersonate, cookies=cookies) as session:
+    async with _http_slots, AsyncSession(impersonate=impersonate, cookies=cookies) as session:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
             # The forwarded headers are for the target origin. Another origin gets none.
@@ -330,13 +329,10 @@ async def fetch_browser(
             raise
         except Exception as exc:  # A proxy error text can hold the proxy password.
             raise wrap_error(exc, proxy=proxy) from exc
-        failed: list[FetchError] = []
+        curl = PageCurl(deadline, proxy) if headers else None
         try:
             await context.route(
-                "**/*",
-                lambda r: _guard_route(
-                    r, block_resources, proxy, headers, url, deadline=deadline, failed=failed
-                ),
+                "**/*", lambda r: _guard_route(r, block_resources, proxy, headers, url, curl)
             )
             await context.route_web_socket("**/*", lambda ws: guard_web_socket(ws, proxy))
             try:
@@ -344,11 +340,12 @@ async def fetch_browser(
                 response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _settled_content(page)
+                await _check_final_url(page.url, url, proxy)
             except FetchError:
                 raise
             except Exception as exc:
-                if failed:  # A curl error of the page has the better message and kind.
-                    raise failed[0] from exc
+                if curl and curl.failed:  # A curl error of the page has the better message.
+                    raise curl.failed[0] from exc
                 raise wrap_error(exc, proxy=proxy) from exc
 
             return Result(
@@ -359,7 +356,23 @@ async def fetch_browser(
                 text=html,
             )
         finally:
-            await context.close()
+            try:
+                if curl:
+                    await curl.close()
+            finally:
+                await context.close()
+
+
+async def _check_final_url(final: str, url: str, proxy: Proxy | None) -> None:
+    """Refuse a page that a redirect took to a host that the guard refuses.
+
+    Some Chromium builds show the empty 403 of the egress proxy as the page.
+    """
+    if final != url and final.startswith(("http:", "https:")):
+        try:
+            await check_target(final, proxy)
+        except ForbiddenTarget as exc:
+            raise FetchError(str(exc)) from exc
 
 
 async def page_steps(page, deadline: float, wait_for: str | None, wait_ms: int) -> None:
@@ -377,13 +390,12 @@ async def _guard_route(
     proxy: Proxy | None = None,
     headers: dict[str, str] | None = None,
     target: str = "",
-    deadline: float | None = None,
-    failed: list[FetchError] | None = None,
+    curl: "PageCurl | None" = None,
 ) -> None:
     """Block a private host. Add the forwarded `headers` only to a request for the `target` origin.
 
-    With a `deadline`, curl sends a request that gets the headers. Chromium keeps the headers
-    of a continued route on a redirect, so the route cannot add them. The errors go to `failed`.
+    With `curl`, curl sends a request that gets the headers. Chromium keeps the headers
+    of a continued route on a redirect, so the route cannot add them.
     """
     request = route.request
     if block_resources and request.resource_type in BLOCKED_TYPES:
@@ -399,26 +411,67 @@ async def _guard_route(
         await route.abort()
         return
     if headers and same_origin(request.url, target):
-        if deadline is None:
+        if curl is None:
             await route.continue_(headers={**request.headers, **headers})
             return
         try:
-            await _curl_route(route, headers, deadline, proxy)
+            await _curl_route(route, headers, curl)
         except (ForbiddenTarget, FetchError) as exc:
-            if failed is not None and request.is_navigation_request():
-                failed.append(exc)
-            await route.abort()
+            if request.is_navigation_request():
+                curl.failed.append(exc)
+            with contextlib.suppress(PlaywrightError):  # The page can be closed.
+                await route.abort()
+        except asyncio.CancelledError:
+            pass  # The page closed, and PageCurl.close stopped the request.
         return
     await route.continue_()
+
+
+class PageCurl:
+    """The curl requests of one page: one session, PAGE_SLOTS slots, and the page deadline.
+
+    A page cannot take the slots of plain HTTP. `close` stops the requests that still run.
+    """
+
+    PAGE_SLOTS = 6  # Chromium also opens at most 6 connections to one host.
+
+    def __init__(self, deadline: float, proxy: Proxy | None) -> None:
+        self.deadline, self.proxy = deadline, proxy
+        # All the requests go to one origin, so they share the pin in the session options.
+        self.session = AsyncSession(impersonate="chrome")
+        self.slots = asyncio.Semaphore(self.PAGE_SLOTS)
+        self.tasks: set[asyncio.Task] = set()
+        self.failed: list[Exception] = []
+
+    async def send(self, url: str, headers: dict[str, str], method: str, data: bytes | None):
+        task = asyncio.ensure_future(self._send(url, headers, method, data))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return await task
+
+    async def _send(self, url, headers, method, data):
+        try:
+            await asyncio.wait_for(self.slots.acquire(), ms_left(self.deadline) / 1000)
+        except TimeoutError:
+            raise FetchError("the request deadline passed", TIMEOUT) from None
+        try:
+            return await _send(self.session, url, headers, self.deadline, self.proxy, method, data)
+        finally:
+            self.slots.release()
+
+    async def close(self) -> None:
+        tasks = list(self.tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await self.session.close()
 
 
 # curl decodes the body and sets these headers itself.
 CURL_SETS = {"accept-encoding", "content-encoding", "content-length", "set-cookie"}
 
 
-async def _curl_route(
-    route: Route, headers: dict[str, str], deadline: float, proxy: Proxy | None
-) -> None:
+async def _curl_route(route: Route, headers: dict[str, str], curl: PageCurl) -> None:
     """Send the request of `route` with curl and the forwarded `headers`. Fulfill the route.
 
     Chromium follows a redirect in the answer outside the route and through the egress proxy.
@@ -430,16 +483,16 @@ async def _curl_route(
     # A forwarded cookie goes with the cookies of the browser.
     cookie = "; ".join(c for c in (sent.get("cookie"), headers.get("cookie")) if c)
     sent = {**sent, **headers, **({"cookie": cookie} if cookie else {})}
-    async with http_slots(), AsyncSession(impersonate="chrome") as session:
-        data = request.post_data_buffer
-        response = await _send(session, request.url, sent, deadline, proxy, request.method, data)
+    data = request.post_data_buffer
+    response = await curl.send(request.url, sent, request.method, data)
     answer = {
         k: v for k, v in response.headers.items() if forwardable(k) and k.lower() not in CURL_SETS
     }
     # Playwright splits a Set-Cookie value on new lines.
     if cookies := response.headers.get_list("set-cookie"):
         answer["set-cookie"] = "\n".join(cookies)
-    await route.fulfill(status=response.status_code, headers=answer, body=response.content)
+    with contextlib.suppress(PlaywrightError):  # The page can be closed.
+        await route.fulfill(status=response.status_code, headers=answer, body=response.content)
 
 
 async def guard_web_socket(ws: WebSocketRoute, proxy: Proxy | None = None) -> None:

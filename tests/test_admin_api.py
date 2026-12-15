@@ -45,10 +45,32 @@ def test_keys_show_the_prefix_and_usage_never_the_hash(admin):
     assert admin.get("/admin/api/keys").json()[0]["revoked_at"] is not None
     missing = admin.post("/admin/api/keys/99/revoke")
     assert (missing.status_code, missing.json()["message"]) == (404, "No key has the id 99.")
-    assert admin.post("/admin/api/keys", json={"name": " "}).json()["field"] == "name"
     assert admin.post("/admin/api/keys/-1/revoke").status_code == 422
-    for name in ("playground", "env:1"):
-        assert admin.post("/admin/api/keys", json={"name": name}).json()["field"] == "name"
+
+
+HIDDEN = "Remove the control and invisible characters from the name."
+NUMBER = "Use a whole number above 0, or leave it empty."
+
+
+@pytest.mark.parametrize(
+    ("body", "message", "field"),
+    [
+        ({"name": "   "}, "Type a name.", "name"),
+        ({"name": "x" * 101}, "Use 100 characters or fewer.", "name"),
+        ({"name": "playground\u200b"}, HIDDEN, "name"),
+        ({"name": "\u202eexe.png"}, HIDDEN, "name"),
+        ({"name": "PLAYGROUND"}, "The log uses this name. Use another name.", "name"),
+        ({"name": "env:1"}, "The log uses this name. Use another name.", "name"),
+        ({"name": "a", "monthly_quota": 0}, NUMBER, "monthly_quota"),
+        ({"name": "a", "monthly_quota": 99999999999999999999}, NUMBER, "monthly_quota"),
+        ({"name": "a", "max_concurrency": "9" * 5000}, NUMBER, "max_concurrency"),
+        ({"name": "a", "max_concurrency": "two"}, NUMBER, "max_concurrency"),
+    ],
+)
+def test_a_bad_key_gets_the_plain_text_of_its_field(admin, body, message, field):
+    answer = admin.post("/admin/api/keys", json=body)
+    assert (answer.status_code, answer.json()) == (422, {"message": message, "field": field})
+    assert admin.get("/admin/api/keys").json() == []
 
 
 @pytest.fixture

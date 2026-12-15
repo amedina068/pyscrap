@@ -34,7 +34,8 @@ WRITES = ("POST", "PUT", "PATCH", "DELETE")
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=15)
 MAX_CLIENTS = 10_000
-MAX_INT = 2**63 - 1  # The SQLite INTEGER limit. A larger int gives OverflowError.
+from ..keys import MAX_INT  # noqa: E402 (the domain owns the SQLite INTEGER limit)
+
 Id = Annotated[int, Path(ge=1, le=MAX_INT)]
 
 

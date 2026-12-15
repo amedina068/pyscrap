@@ -53,8 +53,57 @@ def test_revoke_of_a_shared_prefix_revokes_no_key(conn, frozen_clock):
     assert [k["revoked_at"] for k in keys.list_keys(conn)] == [None, None]
 
 
-@pytest.mark.parametrize("name", ["playground", "env:1", " playground ", " env:1"])
-def test_create_refuses_a_name_that_the_log_uses(conn, name):
-    with pytest.raises(keys.ReservedName):
+RESERVED = "The log uses this name. Use another name."
+HIDDEN = "Remove the control and invisible characters from the name."
+
+
+@pytest.mark.parametrize(
+    ("name", "message"),
+    [
+        ("", "Type a name."),
+        ("   ", "Type a name."),
+        ("x" * 101, "Use 100 characters or fewer."),
+        ("a\nb", HIDDEN),
+        ("99 psk_FAKE admin revoked=no\x1b[0m", HIDDEN),
+        ("\u202eexe.png", HIDDEN),
+        ("playground\u200b", HIDDEN),
+        ("a\u2028b", HIDDEN),
+        ("a\udcffb", HIDDEN),
+        ("playground", RESERVED),
+        (" playground ", RESERVED),
+        ("Playground", RESERVED),
+        ("PLAYGROUND", RESERVED),
+        ("\uff30\uff4c\uff41\uff59ground", RESERVED),
+        ("env:1", RESERVED),
+        (" ENV:1", RESERVED),
+    ],
+)
+def test_create_refuses_a_bad_name(conn, name, message):
+    with pytest.raises(keys.KeyInputError) as raised:
         keys.create(conn, name)
+    assert (str(raised.value), raised.value.field) == (message, "name")
     assert keys.list_keys(conn) == []
+
+
+@pytest.mark.parametrize(
+    ("quota", "concurrency", "field"),
+    [
+        (0, None, "monthly_quota"),
+        (keys.MAX_INT + 1, None, "monthly_quota"),
+        (None, -1, "max_concurrency"),
+        (None, 10**23, "max_concurrency"),
+    ],
+)
+def test_create_refuses_a_limit_outside_1_to_max_int(conn, quota, concurrency, field):
+    with pytest.raises(keys.KeyInputError) as raised:
+        keys.create(conn, "a", quota, concurrency)
+    assert (str(raised.value), raised.value.field) == (
+        "Use a whole number above 0, or leave it empty.",
+        field,
+    )
+    assert keys.list_keys(conn) == []
+
+
+def test_create_strips_the_name_and_accepts_the_edges(conn):
+    created = keys.create(conn, f" {'é' * 100} ", quota=keys.MAX_INT, concurrency=1)
+    assert (created["name"], created["monthly_quota"]) == ("é" * 100, keys.MAX_INT)

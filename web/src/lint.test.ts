@@ -9,3 +9,9 @@ test('lint fails on a jsx-a11y violation', async () => {
   expect(result.messages.map((message) => message.ruleId)).toContain('jsx-a11y/alt-text')
   expect(result.errorCount).toBeGreaterThan(0)
 }, 30_000)
+
+test('lint fails on URL.parse, which old browsers do not have', async () => {
+  const code = "export const url = URL.parse('/keys', 'http://example.com')\n"
+  const [result] = await new ESLint().lintText(code, { filePath: 'src/url.ts' })
+  expect(result.messages.map((message) => message.ruleId)).toContain('no-restricted-properties')
+}, 30_000)

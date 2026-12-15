@@ -1,4 +1,4 @@
-import { beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test } from 'vitest'
 import { ApiError, login, queryClient, request } from './api'
 import { answers } from './testing'
 import { safeNext } from './useRoute'
@@ -42,4 +42,13 @@ test.each([
   ['//[', '/keys'],
 ])('safeNext(%j) is %j', (next, path) => {
   expect(safeNext(next)).toBe(path)
+})
+
+// In jsdom, URL inherits parse. An own undefined property hides it, and the delete shows it again.
+afterEach(() => Reflect.deleteProperty(URL, 'parse'))
+
+test('safeNext works in a browser without URL.parse', () => {
+  Object.defineProperty(URL, 'parse', { value: undefined, configurable: true })
+  expect(safeNext('/log?x=1')).toBe('/log?x=1')
+  expect(safeNext('//[')).toBe('/keys')
 })

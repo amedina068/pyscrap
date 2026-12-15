@@ -143,6 +143,7 @@ Do not set `FORWARDED_ALLOW_IPS=*`. With `*`, any client can send a false `X-For
 | `PYSCRAP_PROXY_CHECK_URL` | `https://api.ipify.org?format=json` | The URL of the proxy test |
 | `PYSCRAP_CHROMIUM_PATH` | empty (the Playwright Chromium) | Another Chromium binary |
 | `FORWARDED_ALLOW_IPS` | empty (trust no proxy) | The reverse proxies that pyscrap trusts |
+| `PYSCRAP_ALLOWED_HOSTS` | empty (only IP addresses and `localhost`) | The host names that the admin app accepts, comma-separated. The case and the port have no effect. If you open pyscrap with a host name (a reverse proxy with a domain, or a tailnet name), add the name here. Without it, login, setup and each admin change return 421. This rule blocks DNS-rebinding pages. |
 
 `PYSCRAP_ALLOW_PRIVATE` is for the tests only. It turns off the guard against private targets. Never set it on an instance.
 

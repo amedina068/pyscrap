@@ -26,9 +26,10 @@ async def login(body: LoginBody, request: Request) -> Response:
     # uvicorn sets the client from the forwarded headers only for FORWARDED_ALLOW_IPS.
     ip = auth.client_key(request.client.host if request.client else "")
     failures = request.app.state.login_failures
-    if auth.blocked(failures, ip):
-        raise HTTPException(429, auth.problem(auth.TOO_MANY))
-    auth.add_failure(failures, ip)  # Before the first await, so concurrent tries count.
+    if wait := auth.retry_after(failures, ip):
+        raise auth.too_many(wait)
+    # Before the first await, so concurrent tries count.
+    count = auth.add_failure(failures, ip)
     stored, epoch = await request.app.state.db.read(owner.credentials)
     # The cheap checks come first, so a password of the wrong length never runs scrypt.
     ok = stored is not None and owner.MIN_PASSWORD <= len(body.password) <= owner.MAX_PASSWORD
@@ -36,7 +37,8 @@ async def login(body: LoginBody, request: Request) -> Response:
         async with request.app.state.scrypt_slots:
             ok = await asyncio.to_thread(owner.verify_password, body.password, stored)
     if not ok:
-        raise HTTPException(401, auth.problem("Wrong password.", "password"))
+        text = auth.LAST_TRY if count == auth.MAX_FAILURES - 1 else auth.WRONG_PASSWORD
+        raise HTTPException(401, auth.problem(text, "password"))
     failures.get(ip, [None]).pop()  # The cap can drop the IP while scrypt runs.
     response = Response(status_code=204)
     auth.start_session(request, response, epoch)

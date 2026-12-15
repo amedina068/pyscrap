@@ -132,3 +132,22 @@ def test_owner_reset_ends_the_sessions_and_prints_a_setup_url(app_client, capsys
     assert code == 0 and out["data"]["setup_url"].startswith("http://127.0.0.1:8080/setup?token=")
     assert app_client.post("/admin/api/logout", headers=origin).status_code == 401
     assert app_client.get("/admin/api/setup/status").json() == {"needs_setup": True}
+
+
+@pytest.mark.parametrize(
+    ("host", "env_keys", "warned"),
+    [
+        ("0.0.0.0", '["tiny-k3y", "' + "k" * 24 + '"]', True),
+        ("127.0.0.1", '["tiny-k3y"]', False),
+        ("0.0.0.0", '["' + "k" * 24 + '"]', False),
+    ],
+)
+def test_serve_warns_about_a_short_env_key_on_a_public_bind(
+    monkeypatch, capsys, host, env_keys, warned
+):
+    monkeypatch.setenv("PYSCRAP_HOST", host)
+    monkeypatch.setenv("PYSCRAP_API_KEYS", env_keys)
+    monkeypatch.setattr(cli._ReadyServer, "run", lambda self: None)
+    assert cli.main(["serve"]) == 0
+    err = capsys.readouterr().err
+    assert ("env:1" in err) is warned and "tiny-k3y" not in err and "env:2" not in err

@@ -151,6 +151,14 @@ def serve(args: argparse.Namespace) -> int:
     config = settings()
     if problem := boot_problem(config):
         return emit("serve", args.json, {}, [problem])
+    # PLAN 4.4: a warning, not a refusal, because an existing caller can use a short key.
+    weak = [f"env:{n}" for n, key in enumerate(config.api_keys, 1) if len(key) < 24]
+    if config.host == "0.0.0.0" and weak:
+        print(
+            f"! pyscrap listens on 0.0.0.0, and these env keys have fewer than 24 chars:"
+            f" {', '.join(weak)}. Use longer keys.",
+            file=sys.stderr,
+        )
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # The access log is off because the query string holds the api_key.

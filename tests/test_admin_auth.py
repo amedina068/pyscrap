@@ -104,7 +104,8 @@ def test_admin_answers_have_one_error_shape_and_no_store(app_client, caplog):
     assert app_client.get("/setup").headers["cache-control"] == "no-store"
 
 
-async def test_10_concurrent_wrong_logins_run_scrypt_5_times_2_at_once(owned, monkeypatch):
+def count_scrypt(monkeypatch) -> list[int]:
+    """Patch scrypt. Each call records how many calls run at that time."""
     verify, calls, running = owner.verify_password, [], []
 
     def counted(*args):
@@ -115,11 +116,27 @@ async def test_10_concurrent_wrong_logins_run_scrypt_5_times_2_at_once(owned, mo
         return verify(*args)
 
     monkeypatch.setattr(owner, "verify_password", counted)
-    transport = httpx.ASGITransport(app=owned.app)
+    return calls
+
+
+async def ten_wrong_logins(app) -> list[int]:
+    transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         tries = [login(client, "wrong password") for _ in range(10)]
-        codes = sorted(answer.status_code for answer in await asyncio.gather(*tries))
+        return sorted(answer.status_code for answer in await asyncio.gather(*tries))
+
+
+async def test_10_concurrent_wrong_logins_run_scrypt_5_times_2_at_once(owned, monkeypatch):
+    calls = count_scrypt(monkeypatch)
+    codes = await ten_wrong_logins(owned.app)
     assert (codes, len(calls), max(calls)) == ([401] * 5 + [429] * 5, 5, 2)
+
+
+def test_two_apps_on_two_event_loops_each_limit_scrypt(owned, monkeypatch):
+    calls = count_scrypt(monkeypatch)
+    with TestClient(create_app()) as second:
+        rounds = [asyncio.run(ten_wrong_logins(app)) for app in (owned.app, second.app)]
+    assert rounds == [[401] * 5 + [429] * 5] * 2 and (len(calls), max(calls)) == (10, 2)
 
 
 async def login_from(app, ip: str, password: str = "wrong password") -> int:

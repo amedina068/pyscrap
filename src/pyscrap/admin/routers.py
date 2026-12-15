@@ -15,8 +15,6 @@ public.add_api_route("/setup/status", setup.setup_status, methods=["GET"])
 public.add_api_route("/setup", setup.setup, methods=["POST"])
 for module in (keys, log, playground, proxies):
     private.include_router(module.router)
-# Each scrypt call holds a worker thread. The limit keeps threads free for the scrape API.
-SCRYPT_SLOTS = asyncio.Semaphore(2)
 
 
 class LoginBody(BaseModel):
@@ -35,7 +33,7 @@ async def login(body: LoginBody, request: Request) -> Response:
     # The cheap checks come first, so a password of the wrong length never runs scrypt.
     ok = stored is not None and owner.MIN_PASSWORD <= len(body.password) <= owner.MAX_PASSWORD
     if ok:
-        async with SCRYPT_SLOTS:
+        async with request.app.state.scrypt_slots:
             ok = await asyncio.to_thread(owner.verify_password, body.password, stored)
     if not ok:
         raise HTTPException(401, auth.problem("Wrong password.", "password"))

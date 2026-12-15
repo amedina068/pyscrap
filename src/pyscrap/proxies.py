@@ -202,21 +202,21 @@ async def pick(database: Database, premium: bool, country: str) -> fetch.Proxy |
     if not rows:
         return None
     matches = [
-        (proxy_id, token)
-        for proxy_id, token, is_premium, where in rows
+        (proxy_id, token, label)
+        for proxy_id, token, is_premium, where, label in rows
         if bool(is_premium) == premium and country in ("", where)
     ]
     if not matches:
         flag = str(premium).lower()
         raise PoolError(f"No proxy matches premium_proxy={flag} country_code={country}", 400)
     turn = _turns[premium, country] = _turns.get((premium, country), -1) + 1
-    proxy_id, token = matches[turn % len(matches)]
+    proxy_id, token, label = matches[turn % len(matches)]
     if (url := _decrypt(_fernet(database.path.parent), token)) is None:
         raise PoolError(UNREADABLE, 500)
-    return fetch.Proxy(proxy_id, url)
+    return fetch.Proxy(proxy_id, url, label)
 
 
 def _enabled(conn: sqlite3.Connection) -> list[tuple]:
     return conn.execute(
-        "SELECT id, url_encrypted, premium, country FROM proxies WHERE enabled = 1 ORDER BY id"
+        "SELECT id, url_encrypted, premium, country, label FROM proxies WHERE enabled = 1 ORDER BY id"
     ).fetchall()

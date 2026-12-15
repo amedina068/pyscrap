@@ -2,11 +2,12 @@
 
 import asyncio
 import contextlib
+import re
 import time
 from dataclasses import dataclass, field
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
-from curl_cffi import CurlECode, CurlOpt
+from curl_cffi import CurlECode, CurlError, CurlOpt
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from playwright.async_api import Browser, Playwright, Route, WebSocketRoute, async_playwright
@@ -47,11 +48,16 @@ class FetchError(Exception):
     """The target could not be read. The API answers 500.
 
     `kind` is TIMEOUT, CHALLENGE, or TARGET_ERROR. It selects the error message.
+    `via` is the label of the proxy that the failed request went through, or "".
     """
 
-    def __init__(self, message: str, kind: str = TARGET_ERROR) -> None:
+    def __init__(self, message: str, kind: str = TARGET_ERROR, via: str = "") -> None:
         super().__init__(message)
-        self.kind = kind
+        self.kind, self.via = kind, via
+
+
+class BadSelector(FetchError):
+    """Playwright cannot parse the wait_for selector. The API answers 400."""
 
 
 @dataclass(frozen=True)
@@ -60,6 +66,7 @@ class Proxy:
 
     id: int
     url: str = field(repr=False)  # The repr is in logs and tracebacks, so it has no password.
+    label: str = field(default="", compare=False)  # It names the proxy in an error text.
 
     def hide(self, text: str) -> str:
         """Replace the proxy password in `text` with ***, so a proxy URL shows `user:***@host`."""
@@ -79,13 +86,28 @@ class Proxy:
         }
 
 
+# "Page.goto: " before a Playwright reason. The libcurl text around a curl reason.
+_PLAYWRIGHT_CALL = re.compile(r"^\w+\.\w+: ")
+_CURL_TEXT = re.compile(r"^Failed to perform, | See https://curl\.se/\S+ first for more details\.$")
+
+
 def wrap_error(
     exc: Exception, timeout_kind: str = TIMEOUT, proxy: Proxy | None = None
 ) -> FetchError:
-    """Make a FetchError from a curl_cffi or Playwright error. A timeout gets `timeout_kind`."""
+    """Make a one-line FetchError from a curl_cffi or Playwright error.
+
+    A timeout gets `timeout_kind`. The Playwright call log after the first line is not kept.
+    """
     kind = timeout_kind if isinstance(exc, CurlTimeout | PlaywrightTimeout) else TARGET_ERROR
-    message = f"{type(exc).__name__}: {exc}"
-    return FetchError(proxy.hide(message) if proxy else message, kind)
+    message = str(exc).strip().split("\n", 1)[0]
+    if isinstance(exc, PlaywrightError):
+        message = _PLAYWRIGHT_CALL.sub("", message)
+    elif isinstance(exc, CurlError):
+        message = _CURL_TEXT.sub("", message)
+    else:
+        message = f"{type(exc).__name__}: {message}"
+    via = proxy.label if proxy else ""
+    return FetchError(proxy.hide(message) if proxy else message, kind, via)
 
 
 async def check_target(url: str, proxy: Proxy | None) -> list[str]:
@@ -144,6 +166,10 @@ class Result:
     content_type: str
     text: str | None = None
     headers: dict[str, str] = field(default_factory=dict)
+    initial_status: int = 0  # The status of the first answer of a redirect chain.
+
+    def __post_init__(self) -> None:
+        self.initial_status = self.initial_status or self.status
 
 
 # --- Politeness ---------------------------------------------------------------
@@ -186,11 +212,12 @@ async def fetch_http(
 
     deadline = time.monotonic() + timeout  # One deadline for all the redirects.
     async with _http_slots, AsyncSession(impersonate=impersonate, cookies=cookies) as session:
-        current = url
+        current, first_status = url, 0
         for _ in range(MAX_REDIRECTS + 1):
             # The forwarded headers are for the target origin. Another origin gets none.
             sent = headers if same_origin(current, url) else {}
             response = await _send(session, current, sent, deadline, proxy)
+            first_status = first_status or response.status_code
             location = response.headers.get("location")
             if response.status_code in (301, 302, 303, 307, 308) and location:
                 current = urljoin(current, location)
@@ -199,11 +226,12 @@ async def fetch_http(
             content_type = response.headers.get("content-type", "")
             return Result(
                 status=response.status_code,
-                url=current,
+                url=browser_form(current),
                 content=response.content,
                 content_type=content_type,
                 text=response.text if is_text(content_type) else None,
                 headers=dict(response.headers),
+                initial_status=first_status,
             )
         raise FetchError(f"more than {MAX_REDIRECTS} redirects")
 
@@ -242,6 +270,12 @@ def _pin(url: str, addresses: list[str]) -> dict:
     port = parts.port or (443 if parts.scheme == "https" else 80)
     ips = ",".join(f"[{a}]" if ":" in a else a for a in addresses)
     return {CurlOpt.RESOLVE: [f"{host}:{port}:{ips}"]}
+
+
+def browser_form(url: str) -> str:
+    """Return the URL as a browser shows it: an empty path becomes "/"."""
+    parts = urlsplit(url)
+    return url if parts.path else urlunsplit(parts._replace(path="/"))
 
 
 def same_origin(url: str, target: str) -> bool:
@@ -341,6 +375,7 @@ async def fetch_browser(
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _settled_content(page)
                 await _check_final_url(page.url, url, proxy)
+                initial_status = await _first_status(response)
             except FetchError:
                 raise
             except Exception as exc:
@@ -354,6 +389,7 @@ async def fetch_browser(
                 content=html.encode(),
                 content_type="text/html; charset=utf-8",
                 text=html,
+                initial_status=initial_status,
             )
         finally:
             try:
@@ -375,11 +411,31 @@ async def _check_final_url(final: str, url: str, proxy: Proxy | None) -> None:
             raise FetchError(str(exc)) from exc
 
 
+async def _first_status(response) -> int:
+    """The status of the first answer. A route that curl fulfilled is also in the chain."""
+    if response is None:
+        return 200
+    request = response.request
+    while request.redirected_from:
+        request = request.redirected_from
+    first = await request.response()
+    return first.status if first else response.status
+
+
+# The Playwright texts for a selector that its parser refuses.
+_BAD_SELECTOR = re.compile(r"while parsing|is not a valid (?:selector|XPath)")
+
+
 async def page_steps(page, deadline: float, wait_for: str | None, wait_ms: int) -> None:
     """Run the wait steps after the page loads. Each step ends at `deadline`."""
     page.set_default_timeout(ms_left(deadline))
     if wait_for:
-        await page.wait_for_selector(wait_for, state="attached", timeout=ms_left(deadline))
+        try:
+            await page.wait_for_selector(wait_for, state="attached", timeout=ms_left(deadline))
+        except PlaywrightError as exc:
+            if _BAD_SELECTOR.search(str(exc).split("\n", 1)[0]):
+                raise BadSelector(f"wait_for '{wait_for}' is not a valid selector") from exc
+            raise
     if wait_ms:
         await page.wait_for_timeout(min(wait_ms, ms_left(deadline)))
 

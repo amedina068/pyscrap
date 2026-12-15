@@ -45,10 +45,19 @@ async def lifespan(app: FastAPI):
     app.state.session_key = keyfile.session_key(keyfile.load_secret_key(settings.data_dir))
     requestlog.start(app.state.db)
     yield
-    # uvicorn stops new requests before this point. The database closes last.
-    await fetch.close_browser()
-    await cloudflare.close()
-    await requestlog.stop(timeout=5)
+    # uvicorn stops new requests before this point. A step that fails does not stop the
+    # next steps, so the log drain always runs. The database closes last.
+    steps = {
+        "chromium close": fetch.close_browser,
+        "camoufox close": cloudflare.close,
+        "log drain": lambda: requestlog.stop(timeout=5),
+    }
+    for name, step in steps.items():
+        try:
+            await step()
+        except Exception as exc:
+            reason = (str(exc) or type(exc).__name__).splitlines()[0]
+            log.error("shutdown: %s failed: %s", name, reason)
     app.state.db.close()
 
 

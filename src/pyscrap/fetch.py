@@ -186,7 +186,8 @@ async def fetch_http(
             try:
                 response = await session.get(
                     current,
-                    headers=headers,
+                    # The forwarded headers are for the target host. Another host gets none.
+                    headers=headers if same_host(current, url) else {},
                     timeout=left,
                     allow_redirects=False,
                     proxy=proxy.url if proxy else None,
@@ -223,6 +224,13 @@ def _pin(url: str, addresses: list[str]) -> dict:
     port = parts.port or (443 if parts.scheme == "https" else 80)
     ips = ",".join(f"[{a}]" if ":" in a else a for a in addresses)
     return {CurlOpt.RESOLVE: [f"{host}:{port}:{ips}"]}
+
+
+def same_host(url: str, target: str) -> bool:
+    """Return True when both URLs have the same host name and port. Case does not count."""
+    a, b = urlsplit(url), urlsplit(target)
+    port_a, port_b = (p.port or {"http": 80, "https": 443}.get(p.scheme) for p in (a, b))
+    return a.hostname == b.hostname and port_a == port_b
 
 
 def is_text(content_type: str) -> bool:
@@ -294,7 +302,7 @@ async def fetch_browser(
 
     async with _browser_slots:
         browser = await ready(deadline, TIMEOUT, _get_browser)
-        options = {**CONTEXT, "extra_http_headers": headers or None}
+        options = dict(CONTEXT)
         if proxy:
             options["proxy"] = proxy.playwright()
         try:
@@ -304,7 +312,9 @@ async def fetch_browser(
         except Exception as exc:  # A proxy error text can hold the proxy password.
             raise wrap_error(exc, proxy=proxy) from exc
         try:
-            await context.route("**/*", lambda r: _guard_route(r, block_resources, proxy))
+            await context.route(
+                "**/*", lambda r: _guard_route(r, block_resources, proxy, headers, url)
+            )
             await context.route_web_socket("**/*", lambda ws: guard_web_socket(ws, proxy))
             try:
                 page = await within(deadline, TIMEOUT, context.new_page)
@@ -336,7 +346,14 @@ async def page_steps(page, deadline: float, wait_for: str | None, wait_ms: int) 
         await page.wait_for_timeout(min(wait_ms, ms_left(deadline)))
 
 
-async def _guard_route(route: Route, block_resources: bool, proxy: Proxy | None = None) -> None:
+async def _guard_route(
+    route: Route,
+    block_resources: bool,
+    proxy: Proxy | None = None,
+    headers: dict[str, str] | None = None,
+    target: str = "",
+) -> None:
+    """Block a private host. Add the forwarded `headers` only to a request for the `target` host."""
     request = route.request
     if block_resources and request.resource_type in BLOCKED_TYPES:
         await route.abort()
@@ -349,6 +366,9 @@ async def _guard_route(route: Route, block_resources: bool, proxy: Proxy | None 
         await check_target(request.url, proxy)
     except (ForbiddenTarget, FetchError):
         await route.abort()
+        return
+    if headers and same_host(request.url, target):
+        await route.continue_(headers={**request.headers, **headers})
         return
     await route.continue_()
 

@@ -161,9 +161,7 @@ async def browse(
 
     async with _slots:
         browser = await fetch.ready(deadline, CHALLENGE, _get_browser)
-        extra = {"extra_http_headers": headers or None}
-        if proxy:
-            extra |= {"proxy": proxy.playwright(), "service_workers": "block"}
+        extra = {"proxy": proxy.playwright(), "service_workers": "block"} if proxy else {}
         try:
             page = await within(deadline, CHALLENGE, browser.new_page, **extra)
         except FetchError:
@@ -173,8 +171,12 @@ async def browse(
         context = page.context
         try:
             # The challenge loads its own scripts and styles, so resources
-            # are blocked only after the challenge is gone.
-            await context.route("**/*", lambda route: _guard_route(route, False, proxy))
+            # are blocked only after the challenge is gone. While the
+            # dom.serviceWorkers.enabled pref is off, Camoufox does not call
+            # these routes, so it sends no forwarded header.
+            await context.route(
+                "**/*", lambda route: _guard_route(route, False, proxy, headers, url)
+            )
             cleared = False
             try:
                 response = await page.goto(
@@ -184,7 +186,9 @@ async def browse(
                 cleared = True
                 if block_resources:
                     await context.unroute("**/*")
-                    await context.route("**/*", lambda route: _guard_route(route, True, proxy))
+                    await context.route(
+                        "**/*", lambda route: _guard_route(route, True, proxy, headers, url)
+                    )
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _content(page)
                 user_agent = await _evaluate(page, "navigator.userAgent")

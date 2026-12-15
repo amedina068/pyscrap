@@ -1,0 +1,18 @@
+name: Bug report
+description: pyscrap does not do what the docs say.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version and install method
+      placeholder: 0.1.0, the Docker image
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The request without the key, the response, the result that you expected, and the output of pyscrap doctor --json.
+    validations:
+      required: true

@@ -16,5 +16,15 @@ export default defineConfig([
       jsxA11y.flatConfigs.recommended,
     ],
     languageOptions: { globals: globals.browser },
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'URL',
+          property: 'parse',
+          message: 'Safari 17 and Chrome 125 do not have URL.parse. Use new URL() in a try block.',
+        },
+      ],
+    },
   },
 ])

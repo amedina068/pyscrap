@@ -177,7 +177,7 @@ def serve(args: argparse.Namespace) -> int:
             timeout_graceful_shutdown=15,
             # uvicorn trusts loopback by default. Then a local client can change its IP
             # with X-Forwarded-For on each try and get around the login limiter.
-            forwarded_allow_ips=os.environ.get("FORWARDED_ALLOW_IPS", ""),
+            forwarded_allow_ips=config.forwarded_allow_ips,
         )
     )
     server.started_at = started_at

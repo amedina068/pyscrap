@@ -13,7 +13,7 @@ import pytest
 from fixtures.cli import run
 
 from pyscrap import cli, db, keyfile, owner
-from pyscrap.config import settings
+from pyscrap.config import Settings, settings
 
 
 def test_no_subcommand_runs_serve():
@@ -69,6 +69,20 @@ def test_serve_trusts_no_forwarded_header_by_default(tmp_path):
         server.send_signal(signal.SIGINT)
         server.communicate(timeout=30)
     assert codes == [401] * 5 + [429]
+
+
+def test_serve_passes_forwarded_allow_ips_from_dot_env_and_the_env_wins(monkeypatch, tmp_path):
+    monkeypatch.delenv("FORWARDED_ALLOW_IPS", raising=False)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("FORWARDED_ALLOW_IPS=127.0.0.1\n")
+    monkeypatch.setitem(Settings.model_config, "env_file", ".env")
+    seen = []
+    monkeypatch.setattr(cli._ReadyServer, "run", lambda self: seen.append(self.config))
+    assert cli.main(["serve"]) == 0
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", "192.0.2.1")
+    settings.cache_clear()
+    assert cli.main(["serve"]) == 0
+    assert [config.forwarded_allow_ips for config in seen] == ["127.0.0.1", "192.0.2.1"]
 
 
 def test_a_read_only_parent_gets_a_fix_for_the_parent(monkeypatch, tmp_path, capsys):

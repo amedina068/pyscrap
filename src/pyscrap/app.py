@@ -4,6 +4,7 @@ A client of the ScrapingBee HTML API changes only the base URL and the key.
 See README.md.
 """
 
+import asyncio
 import hmac
 import logging
 from collections import Counter
@@ -72,6 +73,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.in_flight = Counter()
     # The failed logins of each client IP, for the login limiter.
     app.state.login_failures = {}
+    # Each scrypt call holds a worker thread. The limit keeps threads free for the scrape API.
+    app.state.scrypt_slots = asyncio.Semaphore(2)
     app.include_router(router)
     app.include_router(routers.public)
     app.include_router(routers.private)

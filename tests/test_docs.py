@@ -75,3 +75,25 @@ def test_the_source_setup_builds_the_admin_app_before_serve(name):
     text = path.read_text()
     build = text.find("cd web && npm ci && npm run build")
     assert -1 < build < text.find("pyscrap serve"), name
+
+
+def test_the_nginx_block_passes_the_host_and_outlasts_the_scrape_timeout():
+    section = README.split("## Run on a server", 1)[1].split("\n## ", 1)[0]
+    block = section.split("```nginx", 1)[1].split("```", 1)[0]
+    for line in [
+        "proxy_set_header Host $host;",
+        "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+        "proxy_set_header X-Forwarded-Proto $scheme;",
+        "proxy_read_timeout 150s;",
+    ]:
+        assert line in block
+    assert int(re.search(r"PYSCRAP_TIMEOUT` \| `(\d+)`", README)[1]) < 150
+    assert "Caddy" in section and "reverse_proxy 127.0.0.1:8080" in section
+
+
+def test_the_changelog_says_that_only_the_400_row_returns_400():
+    line = next(
+        x for x in (ROOT / "CHANGELOG.md").read_text().splitlines() if "**Scrape API**" in x
+    )
+    assert "Other ScrapingBee features return 400" not in line
+    assert "README 400 row" in line and "Other params are ignored" in line

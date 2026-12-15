@@ -77,5 +77,8 @@ def test_a_password_under_12_chars_is_refused(app_client):
 @pytest.mark.parametrize("origin", [None, "null", "https://example.com", "http://testserver:81"])
 def test_a_post_without_the_same_origin_is_403(app_client, origin):
     refused = post(app_client, new_token(), origin=origin)
-    assert refused.json() == {"message": "The Origin header must match the Host.", "field": ""}
+    message = (
+        "The Origin did not match the Host (a reverse proxy must pass the original Host header)."
+    )
+    assert refused.json() == {"message": message, "field": ""}
     assert app_client.post("/admin/api/login", json={}).status_code == 403

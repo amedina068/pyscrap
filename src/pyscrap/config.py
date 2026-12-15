@@ -7,7 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Service settings. Every value comes from a PYSCRAP_* variable or from .env."""
+    """Service settings. Each value comes from an env variable or from .env. The env wins."""
 
     model_config = SettingsConfigDict(env_prefix="PYSCRAP_", env_file=".env", extra="ignore")
 
@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     log_retention_days: int = 14
     # The URL that the proxy test calls. It must answer with the public IP.
     proxy_check_url: str = "https://api.ipify.org?format=json"
+    # The reverse proxies that uvicorn trusts for X-Forwarded-*. Empty trusts no proxy.
+    # The name has no PYSCRAP_ prefix, because uvicorn uses the same name.
+    forwarded_allow_ips: str = Field("", validation_alias="FORWARDED_ALLOW_IPS")
 
     @property
     def db_path(self) -> Path:

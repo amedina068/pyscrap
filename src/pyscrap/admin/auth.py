@@ -3,6 +3,7 @@
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 from datetime import datetime, timedelta
 from typing import Annotated
@@ -22,7 +23,9 @@ def problem(message: str, field: str = "") -> dict[str, str]:
 
 
 LOG_IN_FIRST = problem("Log in first.")
-BAD_ORIGIN = problem("The Origin header must match the Host.")
+BAD_ORIGIN = problem(
+    "The Origin did not match the Host (a reverse proxy must pass the original Host header)."
+)
 TOO_MANY = "Too many failed attempts. Try again in 15 minutes."
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=15)
@@ -37,6 +40,20 @@ async def check_origin(request: Request) -> None:
         netloc = urlsplit(request.headers.get("origin", "")).netloc.lower()
         if not netloc or netloc != request.headers.get("host", "").lower():
             raise HTTPException(403, BAD_ORIGIN)
+
+
+def client_key(host: str) -> str:
+    """The limiter key: the /64 network of an IPv6 client, else the address."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if isinstance(address, ipaddress.IPv4Address):
+        return host
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    # One IPv6 client usually gets a whole /64, so a new address is not a new client.
+    return str(ipaddress.IPv6Network((int(address), 64), strict=False))
 
 
 def _recent(failures: dict[str, list[datetime]], ip: str) -> list[datetime]:

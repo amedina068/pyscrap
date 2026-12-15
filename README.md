@@ -97,6 +97,29 @@ The quick start binds to `127.0.0.1`. Do not publish port 8080 to the internet, 
 4. Open the setup URL with your HTTPS host in place of `http://localhost:8080`.
 5. To stop the container, use `docker stop -t 30 pyscrap`. pyscrap needs up to 15 s to finish the open requests and write the log.
 
+For nginx, use a server block like this one:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name scrape.example.com;
+    # Add your ssl_certificate and ssl_certificate_key lines here.
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 150s;
+    }
+}
+```
+
+- `Host $host` is necessary. The admin app compares the Origin with the Host. Without this line, setup and login return 403.
+- `proxy_read_timeout 150s` is longer than the 140 s scrape timeout. The nginx default of 60 s ends long scrapes with a 504.
+
+For Caddy, `reverse_proxy 127.0.0.1:8080` in your site block is sufficient. Caddy passes the original Host and the forwarded headers, and it has no read timeout by default.
+
 By default, pyscrap trusts no proxy headers. If you run pyscrap from source behind a reverse proxy on the same host, set `FORWARDED_ALLOW_IPS=127.0.0.1`.
 
 Without `FORWARDED_ALLOW_IPS`, all clients have the IP of the reverse proxy. Then 5 failed logins from anyone lock out the owner for up to 15 minutes. Also, the session cookie loses the `Secure` flag, because pyscrap sees HTTP.

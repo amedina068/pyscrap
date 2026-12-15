@@ -21,9 +21,15 @@ export function useRoute(): string {
 /** Return next when it is a path on this origin. Else return /keys. */
 export function safeNext(next: string | null): string {
   // The parser removes tabs, reads \ as /, and resolves dot segments, as the browser does.
-  const url = URL.parse(next ?? '', location.origin)
-  const path = url ? url.pathname + url.search + url.hash : ''
-  const same = next?.startsWith('/') && url?.origin === location.origin
+  // URL.parse is not used, because Safari 17 and Chrome 125 do not have it.
+  let url: URL
+  try {
+    url = new URL(next ?? '', location.origin)
+  } catch {
+    return '/keys'
+  }
+  const path = url.pathname + url.search + url.hash
+  const same = next?.startsWith('/') && url.origin === location.origin
   return same && !path.startsWith('//') ? path : '/keys'
 }
 

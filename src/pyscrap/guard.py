@@ -3,6 +3,7 @@
 import asyncio
 import ipaddress
 import socket
+import unicodedata
 from urllib.parse import urlsplit
 
 from . import clock
@@ -38,13 +39,49 @@ def is_global(addresses: list[str]) -> bool:
     return bool(addresses) and all(_public(a) for a in addresses)
 
 
+def url_problem(url: str) -> str | None:
+    """Return why the URL is not valid for a fetch, or None when it is valid.
+
+    Python and the browsers (WHATWG rules) can read a different host from one URL.
+    For example, Chromium reads `http://127.0.0.1\\@example.com/` as a URL to 127.0.0.1.
+    This function refuses the characters and hosts that cause such a difference.
+    """
+    if any(c == "\\" or c.isspace() or unicodedata.category(c) == "Cc" for c in url):
+        return "The URL has a backslash, a space or a control character. Percent-encode it"
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "The URL is not valid"
+    if parts.scheme not in ("http", "https"):
+        hint = "" if "://" in url else ". Add https:// to the URL"
+        return f"only http and https URLs are allowed: {url}{hint}"
+    host = parts.hostname
+    if not host:
+        return "The URL has no host"
+    try:
+        port = parts.port
+    except ValueError:
+        port = 0
+    if port == 0:
+        return "The URL has a port that is not valid. Use a port from 1 to 65535"
+    try:
+        valid_host = "%" not in host and len(host.encode("idna")) <= 253
+    except UnicodeError:
+        valid_host = False
+    # curl and the browsers read "127.0.0.1." as an IPv4 address. getaddrinfo cannot resolve it.
+    last = host[:-1].rsplit(".", 1)[-1].lower() if host.endswith(".") else ""
+    if last.isdigit() or last.startswith("0x"):
+        valid_host = False
+    return None if valid_host else "The URL has a host that is not valid"
+
+
 async def assert_public(url: str) -> None:
-    """Refuse a URL that is not http(s) or that points into a private network."""
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise ForbiddenTarget(f"only http and https URLs are allowed: {url}")
+    """Refuse a URL that is not valid, not http(s), or that points into a private network."""
+    if problem := url_problem(url):
+        raise ForbiddenTarget(problem)
     if settings().allow_private:
         return
+    parts = urlsplit(url)
     if not await _is_public_host(parts.hostname):
         raise ForbiddenTarget(f"the host {parts.hostname} is not a public address")
 

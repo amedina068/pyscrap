@@ -2,6 +2,7 @@
 
 import asyncio
 import socket
+from urllib.parse import quote
 
 import pytest
 from conftest import TEST_KEY
@@ -202,3 +203,42 @@ def test_a_host_that_the_proxy_refuses_is_a_fetch_error(dns, browser):
         )
     assert response.status_code == 500
     assert response.json()["message"].startswith("The target could not be read")
+
+
+@pytest.mark.parametrize("allow_private", ["true", "false"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:1\\@example.com/",
+        "http://example.com/a b",
+        "http://[zz]/",
+        "http://127.0.0.1.:1/",
+    ],
+)
+async def test_the_guard_refuses_a_url_that_parsers_read_differently(
+    monkeypatch, allow_private, url
+):
+    monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", allow_private)
+    settings.cache_clear()
+    with pytest.raises(fetch.ForbiddenTarget):
+        await guard.assert_public(url)
+
+
+def test_a_redirect_to_a_backslash_url_is_refused(target):
+    port = target.url.rsplit(":", 1)[1]
+    to = f"http://127.0.0.1:{port}\\@example.invalid/html"
+    url = f"{target.url}/redirect?to={quote(to, safe='')}"
+    params = {"api_key": TEST_KEY, "url": url, "render_js": "false"}
+    with TestClient(create_app()) as client:
+        response = client.get("/api/v1/", params=params)
+    assert response.status_code == 400
+    assert response.json()["message"].startswith("The URL has a backslash")
+    assert [r["path"] for r in target.requests] == ["/redirect"]
+
+
+async def test_an_ip_host_with_a_trailing_dot_is_refused(target):
+    # getaddrinfo cannot resolve "127.0.0.1.", but curl and Chromium connect to 127.0.0.1.
+    port = target.url.rsplit(":", 1)[1]
+    with pytest.raises(fetch.ForbiddenTarget):
+        await fetch.check_target(f"http://127.0.0.1.:{port}/html", None)
+    assert target.requests == []

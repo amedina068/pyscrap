@@ -65,3 +65,13 @@ def test_every_relative_link_in_the_docs_points_at_a_file():
 def test_no_placeholder_is_left_for_the_release():
     for doc in [*ROOT.glob("*.md"), *(ROOT / ".github").rglob("*.md")]:
         assert "MAINTAINER-CONTACT" not in doc.read_text(), doc.name
+
+
+@pytest.mark.parametrize("name", ["README.md", "CONTRIBUTING.md"])
+def test_the_source_setup_builds_the_admin_app_before_serve(name):
+    path = ROOT / name
+    if not path.exists():
+        pytest.skip("the docs are not in this tree")
+    text = path.read_text()
+    build = text.find("cd web && npm ci && npm run build")
+    assert -1 < build < text.find("pyscrap serve"), name

@@ -152,7 +152,7 @@ docker start pyscrap
 
 ## Run from source
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md). In short: `uv sync`, `uv run playwright install chromium`, `uv run camoufox fetch`, then `uv run pyscrap serve`.
+Read [CONTRIBUTING.md](CONTRIBUTING.md). In short: `uv sync`, `uv run playwright install chromium`, `uv run camoufox fetch`, `(cd web && npm ci && npm run build)`, then `uv run pyscrap serve`.
 
 ## Responsible use
 

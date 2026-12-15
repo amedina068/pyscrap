@@ -8,8 +8,9 @@ pyscrap is Python 3.13 with FastAPI, Playwright (Chromium), Camoufox and SQLite.
 2. Install the Python dependencies: `uv sync`.
 3. Install Chromium: `uv run playwright install chromium`.
 4. Install Camoufox: `uv run camoufox fetch`.
-5. Start the API: `uv run pyscrap serve`. Open the setup URL from the last log line.
-6. For the admin app, run `npm ci && npm run dev` in `web/`. Vite sends the API calls to port 8080.
+5. Build the admin app: `(cd web && npm ci && npm run build)`. Without the build, the setup URL returns 404.
+6. Start the API: `uv run pyscrap serve`. Open the setup URL from the last log line.
+7. To change the admin app, run `npm run dev` in `web/`. Vite sends the API calls to port 8080.
 
 The project pins `playwright==1.62.*` and `camoufox==0.5.9`. A new browser build can change the challenge handling and the proxy behavior. Dependabot does not propose minor or major updates of these two. Update them by hand, and run the browser tests and the compat suite.
 

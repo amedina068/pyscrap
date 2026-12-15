@@ -2,12 +2,20 @@
   font-family: system-ui, sans-serif;
   line-height: 1.5;
   color-scheme: light dark;
+  /* The text, error and focus colors have a contrast of 6:1 or more on both backgrounds. */
+  --bg: light-dark(#ffffff, #121212);
+  --fg: light-dark(#1f2328, #e6edf3);
+  --error: light-dark(#b42318, #ff7b72);
+  --focus: light-dark(#1a56db, #8ab4f8);
+  background: var(--bg);
+  color: var(--fg);
 }
 
 body {
   max-width: 64rem;
   margin: 0 auto;
   padding: 1rem;
+  overflow-wrap: break-word;
 }
 
 nav {
@@ -17,16 +25,22 @@ nav {
   align-items: center;
 }
 
-/* The focus ring has a contrast of 6.2:1 on white and 8.9:1 on the dark canvas. */
+nav a[aria-current="page"] {
+  color: inherit;
+  font-weight: 700;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 0.3em;
+}
+
 :focus-visible {
-  outline: 3px solid #1a56db;
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :focus-visible {
-    outline-color: #8ab4f8;
-  }
+/* The app moves the focus to a heading or a box after a change of page. That element is not a
+   control, so it shows no ring. */
+[tabindex="-1"]:focus {
+  outline: none;
 }
 
 pre {
@@ -34,7 +48,80 @@ pre {
   overflow-wrap: anywhere;
 }
 
+input,
+select,
+textarea,
+button {
+  font: inherit;
+}
+
+input,
+select,
+textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+
+textarea,
+dialog input:not([type="checkbox"], [type="radio"]) {
+  width: 100%;
+}
+
+[role="alert"] {
+  color: var(--error);
+}
+
+span[role="alert"] {
+  display: block;
+  margin-top: 0.25rem;
+}
+
+[aria-invalid="true"] {
+  border: 2px solid var(--error);
+}
+
+/* A wide table scrolls in this box, and the page does not scroll sideways. */
+.table-scroll {
+  overflow-x: auto;
+}
+
+/* A long word breaks, but a cell keeps a minimum width, so short words stay whole. */
+th,
+td {
+  min-width: 5rem;
+  overflow-wrap: anywhere;
+}
+
+thead th,
+td button {
+  overflow-wrap: normal;
+}
+
+/* A form with one item on each line. The submit button does not move when an error shows. */
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.stack > * {
+  margin: 0;
+}
+
+.stack > input:not([type="checkbox"], [type="radio"]) {
+  width: 24rem;
+}
+
+/* A row of buttons with a gap, also when the buttons wrap. */
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 dialog {
+  box-sizing: border-box;
   max-width: min(32rem, calc(100% - 2rem));
   padding: 1.5rem;
   border: none;
@@ -48,6 +135,40 @@ dialog::backdrop {
 /* The page behind an open dialog does not scroll. */
 body:has(dialog[open]) {
   overflow: hidden;
+}
+
+/* On a touch screen, each target is 44 px high, and the input text is 16 px. */
+@media (pointer: coarse) {
+  button,
+  select,
+  input:not([type="checkbox"], [type="radio"]) {
+    min-height: 44px;
+  }
+
+  button {
+    min-width: 44px;
+  }
+
+  nav a,
+  label:has(> input[type="checkbox"]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 44px;
+  }
+
+  label:has(> input[type="checkbox"]) {
+    margin-inline-end: 1rem;
+  }
+
+  input[type="checkbox"] {
+    width: 1.25rem;
+    height: 1.25rem;
+  }
+
+  td button {
+    margin-block: 0.25rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

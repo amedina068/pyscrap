@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState, type InputHTMLAttributes } from 'react'
 import { request, type ApiError } from '../api'
 import { Dialog } from '../components/Dialog'
+import { Time } from '../components/Time'
 
 type Proxy = {
   id: number; label: string; display: string; country: string | null; premium: boolean
@@ -9,12 +10,6 @@ type Proxy = {
   last_check_error: string | null; last_exit_ip: string | null; error: string | null
 }
 type Check = { ok: boolean; exit_ip: string | null; latency_ms: number; reason: string | null }
-
-/** A UTC timestamp of the API in local time, with the UTC time in the tooltip. */
-export function Time({ iso }: { iso: string }) {
-  const utc = iso.replace('T', ' ').replace('Z', ' UTC')
-  return <time dateTime={iso} title={utc}>{new Date(iso).toLocaleString()}</time>
-}
 
 export function ProxiesPage() {
   const client = useQueryClient()

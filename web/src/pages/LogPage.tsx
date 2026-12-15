@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { request } from '../api'
-import { Time } from './ProxiesPage'
+import { Time } from '../components/Time'
 
 type Row = { id: number; created_at: string; key_label: string; host: string; status: number
   kind: string; duration_ms: number; error: string | null }

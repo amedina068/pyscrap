@@ -65,3 +65,16 @@ def test_a_browser_redirect_to_another_host_drops_the_forwarded_headers(target, 
     assert scrape(f"{target.url}/redirect?to={other.url}/html", "true").status_code == 200
     [hop] = sent(other, "/html")
     assert "authorization" not in hop
+
+
+async def test_a_clearance_keeps_only_the_cloudflare_cookies():
+    names = ["cf_clearance", "__cf_bm", "cf_chl_rc_m", "session", "cf_session"]
+    cookies = [{"name": n, "value": "v", "domain": ".example.com", "expires": -1} for n in names]
+
+    class Context:
+        async def cookies(self, url):
+            return cookies
+
+    await cloudflare._keep_cookies(Context(), "https://example.com/", "UA", cloudflare.DIRECT)
+    kept = cloudflare.clearance_for("example.com")
+    assert sorted(kept.cookies) == ["__cf_bm", "cf_chl_rc_m", "cf_clearance"]

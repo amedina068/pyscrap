@@ -250,6 +250,10 @@ def _looks_like_challenge(html: str) -> bool:
     return any(marker in html[:50000] for marker in MARKERS)
 
 
+def _is_cloudflare(name: str) -> bool:
+    return name in ("cf_clearance", "__cf_bm") or name.startswith("cf_chl_")
+
+
 async def _keep_cookies(context, url: str, user_agent: str, exit_id: str) -> None:
     cookies = await context.cookies(url)
     clearance = next((c for c in cookies if c["name"] == "cf_clearance"), None)
@@ -263,7 +267,8 @@ async def _keep_cookies(context, url: str, user_agent: str, exit_id: str) -> Non
     _clearances.append(
         Clearance(
             domain=clearance["domain"],
-            cookies={c["name"]: c["value"] for c in cookies},
+            # Only the Cloudflare cookies. A target session cookie must not go to other keys.
+            cookies={c["name"]: c["value"] for c in cookies if _is_cloudflare(c["name"])},
             user_agent=user_agent,
             expires=expires - 60,
             proxy=exit_id,

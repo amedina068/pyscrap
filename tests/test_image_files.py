@@ -1,6 +1,7 @@
 """Static checks of the container files. scripts/image-smoke.sh runs the image itself."""
 
 import re
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -52,8 +53,16 @@ def test_install_dry_run_prints_the_localhost_bind():
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
-def check_version(tag: str, output: Path, ref_type: str = "tag") -> subprocess.CompletedProcess:
-    script = ROOT / "scripts" / "check-version.sh"
+def check_version(
+    tag: str, output: Path, ref_type: str = "tag", contact: str = "conduct@example.com"
+) -> subprocess.CompletedProcess:
+    """Run check-version.sh in a copy of the tree, so the real CoC contact does not matter."""
+    tree = output.parent / "tree"
+    (tree / "scripts").mkdir(parents=True)
+    shutil.copy2(ROOT / "scripts" / "check-version.sh", tree / "scripts")
+    shutil.copy2(ROOT / "pyproject.toml", tree)
+    (tree / "CODE_OF_CONDUCT.md").write_text(f"To report misconduct, write to {contact}.")
+    script = tree / "scripts" / "check-version.sh"
     env = {"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(output), "GITHUB_REF_TYPE": ref_type}
     return subprocess.run([script, tag], capture_output=True, text=True, env=env)
 
@@ -70,6 +79,14 @@ def test_check_version_fails_on_another_tag(tmp_path):
     result = check_version(tag, tmp_path / "output")
     assert result.returncode == 1
     assert f"The tag {tag} does not match the pyproject version {VERSION}." in result.stderr
+    assert not (tmp_path / "output").exists()
+
+
+def test_check_version_fails_while_the_coc_contact_is_a_placeholder(tmp_path):
+    result = check_version(f"v{VERSION}", tmp_path / "output", contact="MAINTAINER-CONTACT")
+    assert result.returncode == 1
+    assert "CODE_OF_CONDUCT.md has the placeholder MAINTAINER-CONTACT." in result.stderr
+    assert "Fix: write the maintainer contact in place of MAINTAINER-CONTACT" in result.stderr
     assert not (tmp_path / "output").exists()
 
 

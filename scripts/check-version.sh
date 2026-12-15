@@ -18,6 +18,13 @@ if [[ "$tag" != "v$version" ]]; then
   echo "  Fix: tag the release v$version, or change the version in pyproject.toml." >&2
   exit 1
 fi
+# A release must not ship the placeholder of the Code of Conduct contact.
+placeholder=MAINTAINER-CONTACT
+for doc in $(grep -l "$placeholder" ./*.md 2>/dev/null || true); do
+  echo "check-version: ✗ ${doc#./} has the placeholder $placeholder." >&2
+  echo "  Fix: write the maintainer contact in place of $placeholder, then tag again." >&2
+  exit 1
+done
 echo "check-version: ✓ The tag $tag matches pyproject.toml." >&2
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "version=$version" >>"$GITHUB_OUTPUT"

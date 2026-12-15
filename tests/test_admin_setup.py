@@ -142,3 +142,13 @@ def test_a_post_without_the_same_origin_is_403(app_client, origin):
     )
     assert refused.json() == {"message": message, "field": ""}
     assert app_client.post("/admin/api/login", json={}).status_code == 403
+
+
+def test_a_password_with_a_lone_surrogate_is_refused_with_422(app_client):
+    # httpx json= cannot encode a lone surrogate. json.dumps sends it as the \ud800 escape.
+    body = json.dumps({"token": new_token(), "password": "eleven char\ud800"})
+    headers = {"origin": "http://testserver", "content-type": "application/json"}
+    refused = app_client.post("/admin/api/setup", content=body, headers=headers)
+    message = {"message": owner.SURROGATE_PASSWORD, "field": "password"}
+    assert (refused.status_code, refused.json()) == (422, message)
+    assert app_client.get("/admin/api/setup/status").json() == {"needs_setup": True}

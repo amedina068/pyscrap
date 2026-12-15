@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import sqlite3
+import unicodedata
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -23,6 +24,7 @@ MIN_PASSWORD = 12
 MAX_PASSWORD = 1024
 PASSWORD_LENGTH = f"Use a password of {MIN_PASSWORD} to {MAX_PASSWORD} characters."
 BLANK_PASSWORD = "Use a password that has characters other than spaces."
+SURROGATE_PASSWORD = "Remove the invisible characters from the password."
 NEW_LINK = (
     " Run pyscrap setup-url on the server."
     " With Docker, the command is docker exec pyscrap pyscrap setup-url."
@@ -74,6 +76,8 @@ def password_problem(password: str) -> str | None:
     """Return the message for a password that setup must refuse, or None."""
     if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
         return PASSWORD_LENGTH
+    if any(unicodedata.category(char) == "Cs" for char in password):
+        return SURROGATE_PASSWORD  # A lone surrogate has no UTF-8 form, so scrypt cannot hash it.
     if all(char.isspace() or keys.hidden(char) for char in password):
         return BLANK_PASSWORD  # Only white space, or characters that nobody can see.
     return None
@@ -141,7 +145,10 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, stored: str) -> bool:
-    """Compare in constant time. A malformed stored hash fails."""
+    """Compare in constant time. A malformed stored hash fails.
+
+    A password with no UTF-8 form (a lone surrogate) also fails: UnicodeEncodeError is a ValueError.
+    """
     try:
         _, n, r, p, salt, digest = stored.split("$")
         salt_raw = base64.b64decode(salt)

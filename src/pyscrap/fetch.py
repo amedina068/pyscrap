@@ -5,7 +5,7 @@ import time
 from dataclasses import dataclass, field
 from urllib.parse import unquote, urljoin, urlsplit
 
-from curl_cffi import CurlOpt
+from curl_cffi import CurlECode, CurlOpt
 from curl_cffi.requests import AsyncSession
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
 from playwright.async_api import Browser, Playwright, Route, WebSocketRoute, async_playwright
@@ -24,6 +24,8 @@ from .guard import (  # noqa: F401 (re-exports)
 )
 
 MAX_REDIRECTS = 10
+# A larger target body is a fetch error. Each redirect hop has this cap.
+MAX_BODY_BYTES = 50 * 1024 * 1024
 # ScrapingBee blocks these resource types when block_resources is true (its default).
 BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
 
@@ -176,7 +178,9 @@ async def fetch_http(
         for _ in range(MAX_REDIRECTS + 1):
             addresses = await check_target(current, proxy)
             # With a proxy, the proxy resolves the name, so there is no pin.
-            session.curl_options = _pin(current, [] if proxy else addresses)
+            pin = _pin(current, [] if proxy else addresses)
+            # curl stops a body past the cap, also a chunked body with no Content-Length.
+            session.curl_options = {**pin, CurlOpt.MAXFILESIZE_LARGE: MAX_BODY_BYTES}
             left = ms_left(deadline) / 1000  # Before the try, so it stays a timeout.
             try:
                 response = await session.get(
@@ -187,6 +191,8 @@ async def fetch_http(
                     proxy=proxy.url if proxy else None,
                 )
             except Exception as exc:  # curl_cffi raises one class per curl error
+                if getattr(exc, "code", None) == CurlECode.FILESIZE_EXCEEDED:
+                    raise FetchError("the target sent more than 50 MB") from exc
                 raise wrap_error(exc, proxy=proxy) from exc
 
             location = response.headers.get("location")

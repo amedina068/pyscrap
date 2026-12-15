@@ -27,7 +27,7 @@ def _sha256(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def _rows(conn: sqlite3.Connection, sql: str, args: tuple = ()) -> list[dict]:
+def rows(conn: sqlite3.Connection, sql: str, args: tuple = ()) -> list[dict]:
     cursor = conn.execute(sql, args)
     names = [column[0] for column in cursor.description]
     return [dict(zip(names, row, strict=True)) for row in cursor]
@@ -43,11 +43,11 @@ def create(
         " VALUES (?, ?, ?, ?, ?, ?)",
         (name, key[:8], _sha256(key), quota, concurrency, clock.iso(clock.now())),
     ).lastrowid
-    return {**_rows(conn, f"SELECT {COLUMNS} FROM api_keys WHERE id = ?", (key_id,))[0], "key": key}
+    return {**rows(conn, f"SELECT {COLUMNS} FROM api_keys WHERE id = ?", (key_id,))[0], "key": key}
 
 
 def list_keys(conn: sqlite3.Connection) -> list[dict]:
-    return _rows(conn, f"SELECT {COLUMNS} FROM api_keys ORDER BY id")
+    return rows(conn, f"SELECT {COLUMNS} FROM api_keys ORDER BY id")
 
 
 class UnknownKey(LookupError):
@@ -66,7 +66,7 @@ def revoke(conn: sqlite3.Connection, ref: str) -> dict:
     Raise UnknownKey when no key matches, and AmbiguousKey when two keys share the prefix.
     """
     column = "id" if ref.isascii() and ref.isdigit() else "prefix"
-    found = _rows(conn, f"SELECT {COLUMNS} FROM api_keys WHERE {column} = ?", (ref,))
+    found = rows(conn, f"SELECT {COLUMNS} FROM api_keys WHERE {column} = ?", (ref,))
     if not found:
         raise UnknownKey(ref)
     if len(found) > 1:
@@ -81,11 +81,11 @@ def revoke(conn: sqlite3.Connection, ref: str) -> dict:
 
 def find(conn: sqlite3.Connection, key: str) -> Key | None:
     """Return the key if it exists and is not revoked. Each request reads the database."""
-    rows = _rows(
+    found = rows(
         conn,
         "SELECT k.id, k.name, k.monthly_quota, k.max_concurrency, COALESCE(u.count, 0) AS used"
         " FROM api_keys k LEFT JOIN key_usage u ON u.key_id = k.id AND u.month = ?"
         " WHERE k.hash = ? AND k.revoked_at IS NULL",
         (clock.month(), _sha256(key)),
     )
-    return Key(**rows[0]) if rows else None
+    return Key(**found[0]) if found else None

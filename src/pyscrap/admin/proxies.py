@@ -10,7 +10,7 @@ from dataclasses import asdict
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from .. import clock, fetch, proxies
+from .. import clock, config, fetch, proxies
 from . import auth
 
 router = APIRouter()
@@ -52,7 +52,7 @@ def _url_errors() -> Iterator[None]:
     try:
         yield
     except proxies.ProxyURLError as exc:
-        raise HTTPException(400, {"message": str(exc), "field": "url"}) from None
+        raise HTTPException(400, auth.problem(str(exc), "url")) from None
 
 
 @router.post("/proxies", status_code=201)
@@ -82,14 +82,14 @@ async def delete(proxy_id: auth.Id, request: Request) -> None:
 async def test(proxy_id: auth.Id, request: Request) -> dict:
     """Fetch proxy_check_url through the proxy. Store and return the result, never the body."""
     database = request.app.state.db
-    sql = "SELECT url_encrypted FROM proxies WHERE id = ?"
-    found = await database.read(lambda conn: conn.execute(sql, (proxy_id,)).fetchone())
-    if found is None:
+    try:
+        url = await proxies.url_of(database, proxy_id)
+    except proxies.PoolError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    if url is None:
         raise _missing(proxy_id)
-    if (url := proxies._decrypt(proxies._fernet(database.path.parent), found[0])) is None:
-        raise HTTPException(409, proxies.UNREADABLE)
     started = time.monotonic()
-    check_url = auth.config_of(request.app).proxy_check_url
+    check_url = config.of_app(request.app).proxy_check_url
     exit_ip, reason = await _check(fetch.Proxy(proxy_id, url), check_url)
     latency = round((time.monotonic() - started) * 1000)
     values = (clock.iso(clock.now()), exit_ip is not None, reason, exit_ip, latency, proxy_id)

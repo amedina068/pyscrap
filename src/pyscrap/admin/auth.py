@@ -8,26 +8,27 @@ from datetime import datetime, timedelta
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Path, Request, Response
+from fastapi import HTTPException, Path, Request, Response
 
-from .. import clock, config, owner
-from ..config import Settings
+from .. import clock, owner
 
 COOKIE = "pyscrap_session"
 SESSION_LIFE = timedelta(days=7)
-LOG_IN_FIRST = {"message": "Log in first.", "field": ""}
-BAD_ORIGIN = {"message": "The Origin header must match the Host.", "field": ""}
+
+
+def problem(message: str, field: str = "") -> dict[str, str]:
+    """The body of every admin 4xx answer (PLAN 12.5)."""
+    return {"message": message, "field": field}
+
+
+LOG_IN_FIRST = problem("Log in first.")
+BAD_ORIGIN = problem("The Origin header must match the Host.")
 TOO_MANY = "Too many failed attempts. Try again in 15 minutes."
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=15)
 MAX_CLIENTS = 10_000
 MAX_INT = 2**63 - 1  # The SQLite INTEGER limit. A larger int gives OverflowError.
 Id = Annotated[int, Path(ge=1, le=MAX_INT)]
-
-
-def config_of(app: FastAPI) -> Settings:
-    """The settings of the app. With none, the settings of the environment."""
-    return app.state.settings or config.settings()
 
 
 async def check_origin(request: Request) -> None:

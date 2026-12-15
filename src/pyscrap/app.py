@@ -16,7 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 
-from . import cloudflare, db, fetch, keyfile, keys, requestlog, static_files
+from . import cloudflare, config, db, fetch, keyfile, keys, requestlog, static_files
 from .admin import auth, routers
 from .config import Settings
 from .params import ParamError, parse_scrape_params
@@ -40,7 +40,7 @@ def boot(settings: Settings) -> Path:
 async def lifespan(app: FastAPI):
     # serve boots first, so that a failure exits with a clear message. Each step is
     # idempotent. The boot here lets a test client or a bare uvicorn start the app.
-    settings = auth.config_of(app)
+    settings = config.of_app(app)
     app.state.db = db.Database(boot(settings))
     app.state.session_key = keyfile.session_key(keyfile.load_secret_key(settings.data_dir))
     requestlog.start(app.state.db)
@@ -71,7 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Every admin error has one shape: {"message", "field"}.
         if not request.url.path.startswith("/admin/"):
             return await http_exception_handler(request, exc)
-        body = exc.detail if isinstance(exc.detail, dict) else {"message": exc.detail, "field": ""}
+        body = exc.detail if isinstance(exc.detail, dict) else auth.problem(str(exc.detail))
         return JSONResponse(body, exc.status_code, exc.headers)
 
     @app.exception_handler(RequestValidationError)
@@ -81,7 +81,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Only the message and the field name. The pydantic input can hold a password.
         error = exc.errors()[0]
         names = [part for part in error["loc"] if isinstance(part, str) and part != "body"]
-        return JSONResponse({"message": error["msg"], "field": names[-1] if names else ""}, 422)
+        return JSONResponse(auth.problem(error["msg"], names[-1] if names else ""), 422)
 
     @app.middleware("http")
     async def sandbox_api(request: Request, call_next):
@@ -106,7 +106,7 @@ def _request_key(request: Request) -> str:
 
 def _env_label(request: Request, key: str) -> str | None:
     """Return `env:<n>` for the n-th env key (1-based), or None."""
-    env_keys = auth.config_of(request.app).api_keys
+    env_keys = config.of_app(request.app).api_keys
     for n, env_key in enumerate(env_keys, 1):
         # Bytes, because compare_digest refuses a str that is not ASCII.
         if hmac.compare_digest(key.encode(), env_key.encode()):

@@ -24,16 +24,14 @@ class NewKey(BaseModel):
 @router.get("/keys")
 async def list_keys(request: Request) -> list[dict]:
     month = clock.month()
-    return await request.app.state.db.read(lambda conn: keys._rows(conn, LIST, (month,)))
+    return await request.app.state.db.read(lambda conn: keys.rows(conn, LIST, (month,)))
 
 
 @router.post("/keys", status_code=201)
 async def create_key(body: NewKey, request: Request) -> dict:
     """Only this answer holds the full key."""
     if body.name == "playground" or body.name.startswith("env:"):  # The log uses these labels.
-        raise HTTPException(
-            422, {"message": "The log uses this name. Use another name.", "field": "name"}
-        )
+        raise HTTPException(422, auth.problem("The log uses this name. Use another name.", "name"))
     return await request.app.state.db.write(
         lambda conn: keys.create(conn, body.name, body.monthly_quota, body.max_concurrency)
     )

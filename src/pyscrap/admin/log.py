@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Query, Request
 
-from .. import keys, requestlog
+from .. import config, keys, requestlog
 from . import auth
 
 router = APIRouter()
@@ -43,7 +43,7 @@ def _page(conn, before: int | None, label: str, host: str, errors: bool) -> dict
         )
         before, floor = top, max(top - WINDOW, 1)
     sql, args = query(before, label, host, errors, floor)
-    rows = keys._rows(conn, sql, tuple(args))
+    rows = keys.rows(conn, sql, tuple(args))
     # A short page of a window goes on below the window floor.
     end = floor if floor and floor > 1 else None
     return {"rows": rows, "next_before": rows[-1]["id"] if len(rows) == PAGE else end}
@@ -54,5 +54,5 @@ async def labels(request: Request) -> list[str]:
     """It never runs DISTINCT on request_log, which can hold millions of rows."""
     sql = "SELECT DISTINCT name FROM api_keys ORDER BY name"
     names = await request.app.state.db.read(lambda conn: [n for (n,) in conn.execute(sql)])
-    env = range(1, len(auth.config_of(request.app).api_keys) + 1)
+    env = range(1, len(config.of_app(request.app).api_keys) + 1)
     return [*names, *(f"env:{n}" for n in env), "playground"]

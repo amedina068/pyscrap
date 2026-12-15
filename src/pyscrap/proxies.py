@@ -179,6 +179,20 @@ def _select_all(conn: sqlite3.Connection) -> list[tuple[bytes, dict]]:
     return out
 
 
+async def url_of(database: Database, proxy_id: int) -> str | None:
+    """The decrypted URL of one proxy, or None for an unknown id. The proxy test uses it.
+
+    A URL that the secret key cannot decrypt raises PoolError.
+    """
+    sql = "SELECT url_encrypted FROM proxies WHERE id = ?"
+    found = await database.read(lambda conn: conn.execute(sql, (proxy_id,)).fetchone())
+    if found is None:
+        return None
+    if (url := _decrypt(_fernet(database.path.parent), found[0])) is None:
+        raise PoolError(UNREADABLE, 409)
+    return url
+
+
 async def pick(database: Database, premium: bool, country: str) -> fetch.Proxy | None:
     """The next proxy for a scrape. None means direct: the pool has no enabled proxy.
 

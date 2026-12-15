@@ -39,3 +39,19 @@ def test_no_log_record_holds_the_key(target, caplog):
     records = [r for r in caplog.records if r.name != "httpx"]
     assert any(r.name == "pyscrap" for r in records)
     assert not [r for r in records if secret in r.getMessage()]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "status"),
+    [("POST", "/api/v1/", 405), ("GET", "/api/v2/", 404), ("GET", "/api/nope", 404)],
+)
+def test_an_unknown_api_route_or_method_gives_the_pyscrap_error(method, path, status):
+    with TestClient(create_app()) as client:
+        response = client.request(method, path)
+    assert response.status_code == status
+    assert response.json() == {"message": "Method Not Allowed" if status == 405 else "Not Found"}
+    assert response.headers["spb-cost"] == "0"
+    assert response.headers["content-security-policy"] == "sandbox"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    if status == 405:
+        assert response.headers["allow"] == "GET"

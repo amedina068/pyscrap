@@ -63,7 +63,7 @@ def test_a_missing_asset_is_404_and_not_cached(client):
     [
         ("/admin/api/nope", {"message": "Not Found", "field": ""}),
         ("/admin/api", {"message": "Not Found", "field": ""}),
-        ("/api/nope", {"detail": "Not Found"}),
+        ("/api/nope", {"message": "Not Found"}),
     ],
 )
 def test_api_prefixes_get_a_json_404(client, path, body):

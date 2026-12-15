@@ -22,6 +22,8 @@ All notable changes to this project are in this file. The format follows [Keep a
 - The default port is now 8080. To keep an old port, set `PYSCRAP_PORT`.
 - `PYSCRAP_CHROMIUM_PATH` is now empty by default, which means the Playwright Chromium. To keep a system Chromium, set the path.
 - Env keys in `PYSCRAP_API_KEYS` keep working, with no quota.
+- `PYSCRAP_DATA_DIR` holds the new database. Its default is `./data`, relative to the working directory. For a source install, set an absolute path.
+- A source install that uses the default Chromium must run `uv run playwright install chromium` one time.
 
 [Unreleased]: https://github.com/amedina068/pyscrap/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/amedina068/pyscrap/releases/tag/v0.1.0

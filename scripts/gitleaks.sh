@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Scan for secrets with gitleaks in its pinned container, with no network.
 # Usage: scripts/gitleaks.sh [history]
-#   No argument: scan the files of HEAD. CI runs this mode.
-#   history: scan every commit of HEAD. A leak that a later commit removed still ships.
+#   No argument: scan the files of HEAD.
+#   history: scan every commit of HEAD. CI runs this mode. A removed leak still ships.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."

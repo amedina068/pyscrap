@@ -8,7 +8,8 @@ from contextlib import contextmanager, suppress
 from dataclasses import asdict
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from .. import clock, config, fetch, proxies
 from . import auth
@@ -23,8 +24,15 @@ class ProxyBody(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
     label: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$")
     url: str | None = None  # An edit with no url keeps the URL.
-    country: str | None = Field(None, pattern=r"^[A-Za-z]{2}$")
+    country: str | None = None
     premium: bool = False
+
+    @field_validator("country")
+    @classmethod
+    def _two_letters(cls, country: str | None) -> str | None:
+        if country is None or (len(country) == 2 and country.isascii() and country.isalpha()):
+            return country
+        raise PydanticCustomError("country", "Use two letters, for example us.")
 
 
 class ProxyChange(ProxyBody):
@@ -52,7 +60,7 @@ def _url_errors() -> Iterator[None]:
     try:
         yield
     except proxies.ProxyURLError as exc:
-        raise HTTPException(400, auth.problem(str(exc), "url")) from None
+        raise HTTPException(422, auth.problem(str(exc), "url")) from None
 
 
 @router.post("/proxies", status_code=201)

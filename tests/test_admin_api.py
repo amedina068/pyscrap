@@ -87,7 +87,7 @@ def test_proxy_answers_show_display_and_never_the_password(admin, forward_proxy)
     edited = admin.put(path, json={"label": " b ", "country": "US", "enabled": False})
     assert [edited.json()[k] for k in ("label", "country", "enabled")] == ["b", "us", False]
     bad = admin.post("/admin/api/proxies", json={"label": "c", "url": f"ftp://u:{PASSWORD}@h"})
-    assert (bad.status_code, bad.json()["field"]) == (400, "url")
+    assert (bad.status_code, bad.json()["field"]) == (422, "url")
     listed = admin.get("/admin/api/proxies")
     assert all(PASSWORD not in r.text for r in (added, edited, bad, listed))
     for body, field in (

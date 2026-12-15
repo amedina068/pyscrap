@@ -33,6 +33,14 @@ class _Parser(argparse.ArgumentParser):
         raise BadInput(message)
 
 
+def _whole_number(value: str) -> int:
+    """Read an int. keys.create checks the range."""
+    try:
+        return int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"Use a whole number, not {value!r}.") from None
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="print one JSON object on stdout")
@@ -43,12 +51,12 @@ def _parser() -> argparse.ArgumentParser:
     doctor = commands.add_parser("doctor", parents=[common], help="check this install")
     doctor.add_argument("--fix", action="store_true", help="create the data dir and secrets")
     create = commands.add_parser("key:create", parents=[common], help="create an API key")
-    create.add_argument("--name", required=True)
-    create.add_argument("--quota", type=int, help="requests in one UTC month")
-    create.add_argument("--concurrency", type=int, help="requests in flight at one time")
+    create.add_argument("--name", required=True, help="a label for the key, 1 to 100 characters")
+    create.add_argument("--quota", type=_whole_number, help="requests in one UTC month")
+    create.add_argument("--concurrency", type=_whole_number, help="requests in flight at one time")
     commands.add_parser("key:list", parents=[common], help="list the API keys")
     revoke = commands.add_parser("key:revoke", parents=[common], help="revoke an API key")
-    revoke.add_argument("ref", help="the id or the prefix of the key")
+    revoke.add_argument("ref", help="the id or the 8-character prefix of the key")
     commands.add_parser("setup-url", parents=[common], help="print a new setup URL")
     commands.add_parser("install", parents=[common], help="prepare this install for an owner")
     commands.add_parser("owner:reset", parents=[common], help="remove the owner, end the sessions")
@@ -129,8 +137,11 @@ def boot_problem(config: Settings) -> dict[str, str] | None:
         return problem
     try:
         boot(config)
-    except (db.SchemaTooNewError, keyfile.KeyFileError, sqlite3.Error) as exc:
-        return error("boot_failed", str(exc))
+    except (db.SchemaTooNewError, keyfile.KeyFileError) as exc:
+        return error("boot_failed", str(exc))  # The message holds the fix.
+    except sqlite3.Error as exc:
+        fix = "Run pyscrap doctor to check the data dir and the database."
+        return error("boot_failed", str(exc), fix)
     except OSError as exc:
         uid = os.getuid()
         fix = f"Give user {uid} access, for example: sudo chown -R {uid} {config.data_dir}"
@@ -231,8 +242,9 @@ def status(args: argparse.Namespace) -> int:
     browsers = {"chromium": chromium_present(config), "camoufox": camoufox_present()}
     data = {"version": version("pyscrap"), "data_dir": str(config.data_dir)}
     data |= {"database_ok": problem is None, **counts, "browsers": browsers}
-    text = "\n".join(f"{name}: {value}" for name, value in data.items())
-    return emit("status", args.json, data, [problem] if problem else [], text=text)
+    lines = [f"{name}: {value}" for name, value in data.items() if name != "browsers"]
+    lines += [f"{name}: {'ready' if ok else 'not installed'}" for name, ok in browsers.items()]
+    return emit("status", args.json, data, [problem] if problem else [], text="\n".join(lines))
 
 
 async def _launch_chromium(config: Settings) -> None:
@@ -283,7 +295,8 @@ def doctor(args: argparse.Namespace) -> int:
             config.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
             keyfile.load_secret_key(config.data_dir)
         except (OSError, keyfile.KeyFileError) as exc:
-            errors.append(error("fix_failed", str(exc)))
+            fix = "Correct the cause in the message, then run pyscrap doctor --fix again."
+            errors.append(error("fix_failed", str(exc), fix))
     missing = error("data_dir", f"{config.data_dir} does not exist.", "Run pyscrap doctor --fix.")
     late = error("clock", f"The system clock shows {clock.iso(clock.now())}.", SET_TIME)
     found = {
@@ -310,13 +323,26 @@ def in_db(fn):
         database.close()
 
 
+FLAGS = {"monthly_quota": "--quota", "max_concurrency": "--concurrency"}
+
+
+def _input_problem(exc: keys.KeyInputError) -> dict[str, str]:
+    """Put the keys.create text in terminal words. The web form text says "leave it empty"."""
+    if exc.field not in FLAGS:
+        fix = "Use a name such as crawler: pyscrap key:create --name crawler"
+        return error("bad_input", f"--name: {exc}", fix)
+    flag = FLAGS[exc.field]
+    message = f"{flag} must be a whole number from 1 to {keys.MAX_INT}."
+    return error("bad_input", message, f"Use a whole number above 0, or leave out {flag}.")
+
+
 def key_create(args: argparse.Namespace) -> int:
     try:
         key, problem = in_db(
             lambda conn: keys.create(conn, args.name, args.quota, args.concurrency)
         )
     except keys.KeyInputError as exc:
-        return emit(args.command, args.json, {}, [error("bad_input", str(exc))], 2)
+        return emit(args.command, args.json, {}, [_input_problem(exc)], 2)
     if problem:
         return emit(args.command, args.json, {}, [problem])
     print("Copy the key now. pyscrap shows it only one time.", file=sys.stderr)
@@ -341,10 +367,13 @@ def key_list(args: argparse.Namespace) -> int:
 
 def key_revoke(args: argparse.Namespace) -> int:
     see = "Run pyscrap key:list to see the ids and prefixes."
+    if args.ref.startswith("psk_") and len(args.ref) > 8:
+        # Only 8 chars, so that the full key does not go to a log or a terminal history.
+        fix = f"Use its id or its 8-character prefix: {args.ref[:8]}."
+        return emit(args.command, args.json, {}, [error("full_key", "This is a full key.", fix)], 2)
     try:
         key, problem = in_db(lambda conn: keys.revoke(conn, args.ref))
     except keys.UnknownKey:
-        # Only 8 chars, because a user can paste a full key here.
         problem = error("unknown_key", f"No key has the id or prefix {args.ref[:8]}.", see)
         return emit(args.command, args.json, {}, [problem], 2)
     except keys.AmbiguousKey:
@@ -354,8 +383,10 @@ def key_revoke(args: argparse.Namespace) -> int:
         return emit(args.command, args.json, {}, [problem])
     if key["revoked_at"]:
         message = f"Key {key['id']} was already revoked at {key['revoked_at']}."
-        return emit(args.command, args.json, key, [error("already_revoked", message)], 3)
-    return emit(args.command, args.json, key, [], text=f"Revoked key {key['id']} ({key['name']}).")
+        fix = "No action is necessary. The key stays revoked."
+        return emit(args.command, args.json, key, [error("already_revoked", message, fix)], 3)
+    text = f"Revoked key {key['id']} ({_one_line(key['name'])})."
+    return emit(args.command, args.json, key, [], text=text)
 
 
 def new_setup_url(conn: sqlite3.Connection) -> str | None:
@@ -382,7 +413,10 @@ def install(args: argparse.Namespace) -> int:
     if problem:
         return emit(args.command, args.json, {}, [problem])
     if url is None:
-        return emit(args.command, args.json, {"status": "exists"}, [], text="An owner exists.")
+        # The same host and port as the setup URL.
+        login = owner.setup_url(settings(), "").removesuffix("/setup?token=") + "/login"
+        text = f"An owner exists. Log in at {login}."
+        return emit(args.command, args.json, {"status": "exists"}, [], text=text)
     data = {"status": "needs_setup", "setup_url": url}
     return emit(args.command, args.json, data, [], text=owner.setup_line(url))
 
@@ -416,7 +450,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parse(argv)
     except BadInput as exc:
-        return emit(
-            "", "--json" in argv, {}, [error("bad_input", str(exc), "Run pyscrap --help.")], 2
-        )
+        command = next((arg for arg in argv if arg in COMMANDS), "")
+        fix = f"Run pyscrap {command} --help." if command else "Run pyscrap --help."
+        return emit(command, "--json" in argv, {}, [error("bad_input", str(exc), fix)], 2)
     return COMMANDS[args.command](args)

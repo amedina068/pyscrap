@@ -74,14 +74,94 @@ def test_only_3_routes_are_public_and_a_new_private_route_needs_a_session(monkey
         assert client.get("/admin/api/dummy").json() == {"ok": True}
 
 
+def wait(answer) -> tuple[str, str]:
+    return answer.json()["message"].split(". ", 1)[1], answer.headers["retry-after"]
+
+
 def test_the_6th_try_after_5_failures_in_15_minutes_gets_429(frozen_clock, owned):
     for _ in range(5):
         assert login(owned, "wrong password").status_code == 401
     too_many = login(owned)
     assert too_many.status_code == 429
     assert too_many.json()["message"] == "Too many failed attempts. Try again in 15 minutes."
-    frozen_clock.advance(minutes=15)
+    assert too_many.headers["retry-after"] == "900"
+    frozen_clock.advance(minutes=10, seconds=30)
+    assert wait(login(owned)) == ("Try again in 5 minutes.", "270")
+    frozen_clock.advance(minutes=4, seconds=1)
+    assert wait(login(owned)) == ("Try again in 1 minute.", "29")
+    frozen_clock.advance(seconds=29)
     assert login(owned).status_code == 204
+
+
+def test_the_4th_wrong_password_warns_that_one_more_blocks_the_login(owned):
+    messages = [login(owned, "wrong password").json()["message"] for _ in range(5)]
+    warning = "Wrong password. One more wrong try blocks the login for 15 minutes."
+    assert messages == ["Wrong password."] * 3 + [warning, "Wrong password."]
+
+
+def make_key(client, origin: str):
+    return client.post("/admin/api/keys", json={"name": "crawler"}, headers={"origin": origin})
+
+
+BAD_ORIGINS = [
+    "https://testserver",
+    "http://testserver/",
+    "HTTP://testserver",
+    "http://testserver ",
+]
+
+
+@pytest.mark.parametrize("origin", BAD_ORIGINS)
+def test_a_write_needs_the_exact_origin_of_the_instance(owned, origin):
+    login(owned)
+    assert make_key(owned, origin).status_code == 403
+    assert make_key(owned, "http://testserver").status_code == 201
+
+
+def test_the_scheme_is_not_compared_when_an_untrusted_proxy_sends_it(owned):
+    login(owned)
+    owned.headers["x-forwarded-proto"] = "https"
+    assert make_key(owned, "https://testserver").status_code == 201
+
+
+REBIND = {"host": "rebind.attacker.example:8080", "origin": "http://rebind.attacker.example:8080"}
+
+
+def test_a_write_with_an_unknown_host_gets_421_and_no_failure_counts(owned):
+    for _ in range(6):
+        refused = owned.post("/admin/api/login", json={"password": "wrong"}, headers=REBIND)
+        assert refused.status_code == 421
+    assert owned.post("/admin/api/setup", json={}, headers=REBIND).status_code == 421
+    assert owned.app.state.login_failures == {}
+    assert login(owned).status_code == 204
+    assert owned.post("/admin/api/logout", headers=REBIND).status_code == 421
+    assert "PYSCRAP_ALLOWED_HOSTS" in refused.json()["message"]
+
+
+@pytest.mark.parametrize(
+    ("host", "allowed"),
+    [
+        ("127.0.0.1:8080", True),
+        ("[::1]:8080", True),
+        ("192.0.2.1", True),
+        ("LocalHost:8080", True),
+        ("Admin.Example.com:8443", True),
+        ("other.example", True),
+        ("rebind.attacker.example", False),
+        ("admin.example.com.evil.example", False),
+        ("user@127.0.0.1", False),
+        ("127.0.0.1:bad", False),
+        ("", False),
+    ],
+)
+def test_ip_and_localhost_hosts_pass_and_a_name_must_be_listed(host, allowed):
+    assert auth.host_allowed(host, " admin.example.com:443 ,OTHER.example") is allowed
+
+
+def test_the_allowed_host_names_come_from_the_environment(owned, monkeypatch):
+    monkeypatch.setenv("PYSCRAP_ALLOWED_HOSTS", "rebind.attacker.example")
+    settings.cache_clear()
+    assert owned.post("/admin/api/login", json={}, headers=REBIND).status_code == 401
 
 
 def test_the_limiter_keeps_10000_clients():

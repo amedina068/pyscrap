@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     # The reverse proxies that uvicorn trusts for X-Forwarded-*. Empty trusts no proxy.
     # The name has no PYSCRAP_ prefix, because uvicorn uses the same name.
     forwarded_allow_ips: str = Field("", validation_alias="FORWARDED_ALLOW_IPS")
+    # The host names that the admin app accepts for a write, comma-separated.
+    # The admin app always accepts an IP address and localhost.
+    allowed_hosts: str = ""
 
     @property
     def db_path(self) -> Path:

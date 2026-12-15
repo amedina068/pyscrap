@@ -80,6 +80,8 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     monkeypatch.setenv("PYSCRAP_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "true")
+    # The test clients send the Host "testserver", which is not an IP address.
+    monkeypatch.setenv("PYSCRAP_ALLOWED_HOSTS", "testserver")
     monkeypatch.setenv("PYSCRAP_API_KEYS", json.dumps([TEST_KEY]))
     settings.cache_clear()
 

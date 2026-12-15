@@ -43,19 +43,24 @@ test('create checks the fields, then shows the key one time, selected, with a co
 
 test('the list shows usage and the revoked state, and revoke needs a confirm', async () => {
   const old = { ...row, id: 2, name: 'old', revoked_at: '2026-12-05T10:00:00Z', last_used_at: '2026-12-04T10:00:00Z' }
-  const fetch = answers([200, [row, old]], [204], [200, [{ ...row, revoked_at: old.revoked_at }, old]])
-  renderWithClient(<KeysPage />)
+  const fetch = answers([200, [row, old]], [204])
+  const after = JSON.stringify([{ ...row, revoked_at: old.revoked_at }, old]) // A slow refetch, as on a network.
+  fetch.mockImplementationOnce(() => new Promise((done) => setTimeout(() => done(new Response(after)), 50)))
+  renderWithClient(<main><KeysPage /></main>)
   const oldRow = await screen.findByRole('row', { name: /old/ })
   expect(oldRow.textContent).toMatch('Revoked')
-  expect(within(oldRow).queryByRole('button', { name: 'Revoke' })).toBeNull()
+  expect(within(oldRow).queryByRole('button', { name: /^Revoke/ })).toBeNull()
   expect(oldRow.querySelector('time')?.title).toBe('2026-12-04 10:00:00 UTC')
   expect(document.querySelector('img')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Revoke' }))
+  const trigger = screen.getByRole('button', { name: `Revoke ${row.name}` })
+  trigger.focus() // As a real click does. The Dialog returns the focus to its trigger.
+  fireEvent.click(trigger)
   const dialog = screen.getByRole('dialog', { name: 'Revoke key' })
   expect(dialog.textContent).toMatch(`Revoke ${row.name}? Clients that use this key get 401 at once.`)
   expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Cancel' }))
   expect(fetch).toHaveBeenCalledTimes(1)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }))
-  await waitFor(() => expect(screen.queryByRole('button', { name: 'Revoke' })).toBeNull())
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^Revoke/ })).toBeNull())
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Keys' }))
   expect(fetch.mock.calls[1]).toEqual(['/admin/api/keys/1/revoke', expect.objectContaining({ method: 'POST' })])
 })

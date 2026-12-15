@@ -70,15 +70,19 @@ export function PlaygroundPage() {
         </button>
       </form>
       {run.error && <p role="alert">{run.error.message}</p>}
+      <p role="status">{result && `Status ${result.status} in ${result.duration_ms} ms`}</p>
       {result && (
         <section aria-label="Result">
-          <h2>Status {result.status} in {result.duration_ms} ms</h2>
+          <h2>Result</h2>
           <dl>
             {Object.entries(result.headers).map(([name, value]) => (
               <Fragment key={name}><dt>{name}</dt><dd>{value}</dd></Fragment>
             ))}
           </dl>
-          {result.binary ? <p>{result.body}</p> : <pre>{result.body}</pre>}
+          {result.binary ? <p>{result.body}</p> : (
+            // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- A keyboard user must scroll it.
+            <pre tabIndex={0} style={{ maxHeight: '30rem', overflow: 'auto' }}>{result.body}</pre>
+          )}
           {result.truncated && <p>The body is cut at 2 MB.</p>}
         </section>
       )}

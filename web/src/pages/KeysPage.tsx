@@ -42,7 +42,8 @@ export function KeysPage() {
                 <td>{key.revoked_at ? <>Revoked <Time iso={key.revoked_at} /></> : 'Active'}</td>
                 <td>
                   {!key.revoked_at && (
-                    <button type="button" onClick={() => setRevoking(key)}>Revoke</button>
+                    <button type="button" aria-label={`Revoke ${key.name}`}
+                      onClick={() => setRevoking(key)}>Revoke</button>
                   )}
                 </td>
               </tr>
@@ -62,6 +63,7 @@ function CreateKey({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<{ field: string; message: string } | null>(null)
   const create = useMutation<Key & { key: string }, ApiError, object>({
     mutationFn: (body) => request('/keys', { method: 'POST', body }),
+    gcTime: 0, // The raw key leaves the mutation cache when the dialog closes.
     onSuccess: () => client.invalidateQueries({ queryKey: ['keys'] }),
     onError: setError,
   })
@@ -124,6 +126,7 @@ function NewKey({ value }: { value: string }) {
       setStatus('Copied')
     } catch {
       // No clipboard, for example on plain http. The key stays selected for a manual copy.
+      input.current?.focus()
       input.current?.select()
       setStatus('Copy failed. Select the key and copy it.')
     }
@@ -132,7 +135,7 @@ function NewKey({ value }: { value: string }) {
     <>
       <p>You cannot see this key again. Copy it now.</p>
       <label htmlFor="new-key">API key</label>{' '}
-      <input id="new-key" ref={input} readOnly value={value} size={40} />{' '}
+      <input id="new-key" ref={input} readOnly value={value} size={40} autoComplete="off" spellCheck={false} />{' '}
       <button type="button" onClick={copy}>Copy</button>
       <p role="status">{status}</p>
       <p>Test it:</p>
@@ -146,8 +149,9 @@ function RevokeKey({ apiKey, onClose }: { apiKey: Key; onClose: () => void }) {
   const cancel = useRef<HTMLButtonElement>(null)
   const revoke = useMutation<void, ApiError>({
     mutationFn: () => request(`/keys/${apiKey.id}/revoke`, { method: 'POST' }),
-    onSuccess: () => {
-      client.invalidateQueries({ queryKey: ['keys'] })
+    // The row leaves the list first, so the Dialog sends the focus to the heading.
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['keys'] })
       onClose()
     },
   })

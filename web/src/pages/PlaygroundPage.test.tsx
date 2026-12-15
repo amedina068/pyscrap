@@ -25,7 +25,7 @@ test('one run at a time, the body stays text, and the curl line uses YOUR_API_KE
     body: BODY, truncated: true, binary: false })))
   expect((await screen.findByText(BODY)).tagName).toBe('PRE')
   expect(document.querySelector('img')).toBeNull()
-  expect(screen.getByRole('heading', { name: 'Status 200 in 1500 ms' })).toBeTruthy()
+  expect(screen.getByRole('status').textContent).toBe('Status 200 in 1500 ms')
   expect(screen.getByText('spb-cost').nextSibling?.textContent).toBe('5')
   expect(screen.getByText(/cut at 2 MB/)).toBeTruthy()
   const curl = screen.getByText(/^curl/).textContent

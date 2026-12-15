@@ -61,3 +61,27 @@ def test_a_bad_proxy_url_gives_422_with_the_same_message(admin):
     proxy_id = admin.post("/admin/api/proxies", json={"label": "a", "url": URL}).json()["id"]
     edited = admin.put(f"/admin/api/proxies/{proxy_id}", json={"label": "a", "url": "ftp://h"})
     assert (edited.status_code, edited.json()) == (422, message)
+
+
+@pytest.mark.parametrize(
+    "label, message",
+    [
+        ("", "Type a label."),
+        ("   ", "Type a label."),
+        ("x" * 101, "Use 100 characters or fewer."),
+        ("a\x07b", "Remove the control and invisible characters from the label."),
+        ("a‮b", "Remove the control and invisible characters from the label."),
+        ("a​b", "Remove the control and invisible characters from the label."),
+    ],
+)
+def test_a_bad_proxy_label_gives_422_with_plain_text(admin, label, message):
+    bad = admin.post("/admin/api/proxies", json={"label": label, "url": URL})
+    assert (bad.status_code, bad.json()) == (422, {"message": message, "field": "label"})
+    proxy_id = admin.post("/admin/api/proxies", json={"label": "a", "url": URL}).json()["id"]
+    edited = admin.put(f"/admin/api/proxies/{proxy_id}", json={"label": label})
+    assert (edited.status_code, edited.json()) == (422, {"message": message, "field": "label"})
+
+
+def test_a_proxy_label_of_100_characters_is_stored(admin):
+    added = admin.post("/admin/api/proxies", json={"label": "x" * 100, "url": URL})
+    assert (added.status_code, added.json()["label"]) == (201, "x" * 100)

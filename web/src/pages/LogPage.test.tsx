@@ -61,6 +61,7 @@ test('an empty window goes on to the next page by itself and says that it search
   fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Searching older requests…'))
   expect(screen.queryByText(/No rows match/)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Searching…' })).toHaveProperty('disabled', true)
   release(new Response(JSON.stringify({ rows: [at(5, { status: 500, kind: 'target_error' })], next_before: null })))
   await screen.findByText('500 Internal Server Error')
   expect(screen.getByRole('status').textContent).toBe('')

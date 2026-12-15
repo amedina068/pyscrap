@@ -43,6 +43,9 @@ export function LogPage() {
     // next_before must go down, or the search of empty windows below can never stop.
     getNextPageParam: (last, _, param) =>
       last.next_before && (!param || last.next_before < param) ? last.next_before : undefined,
+    // A refetch reads every loaded page again, and a sparse walk can hold many empty windows.
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
   })
   const rows = log.data?.pages.flatMap((page) => page.rows)
   // A combined filter reads one id window for each page, so a page can be empty and not the end.
@@ -112,12 +115,12 @@ export function LogPage() {
         </table>
       )}
       {ended && <p ref={end} tabIndex={-1}>End of the log.</p>}
-      {log.hasNextPage && !searching && (
-        <button type="button" disabled={isFetchingNextPage} onClick={() => {
+      {log.hasNextPage && (
+        <button type="button" disabled={isFetchingNextPage || searching} onClick={() => {
           setPaged(true)
           fetchNextPage()
         }}>
-          {isFetchingNextPage ? 'Loading…' : 'Load more'}
+          {searching ? 'Searching…' : isFetchingNextPage ? 'Loading…' : 'Load more'}
         </button>
       )}
     </>

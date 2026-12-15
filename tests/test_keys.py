@@ -4,7 +4,6 @@ import re
 import pytest
 
 from pyscrap import clock, db, keys
-from pyscrap.admin.auth import MAX_INT
 
 
 @pytest.fixture
@@ -90,7 +89,7 @@ def test_create_refuses_a_bad_name(conn, name, message):
     ("quota", "concurrency", "field"),
     [
         (0, None, "monthly_quota"),
-        (MAX_INT + 1, None, "monthly_quota"),
+        (keys.MAX_INT + 1, None, "monthly_quota"),
         (None, -1, "max_concurrency"),
         (None, 10**23, "max_concurrency"),
     ],
@@ -106,5 +105,5 @@ def test_create_refuses_a_limit_outside_1_to_max_int(conn, quota, concurrency, f
 
 
 def test_create_strips_the_name_and_accepts_the_edges(conn):
-    created = keys.create(conn, f" {'é' * 100} ", quota=MAX_INT, concurrency=1)
-    assert (created["name"], created["monthly_quota"]) == ("é" * 100, MAX_INT)
+    created = keys.create(conn, f" {'é' * 100} ", quota=keys.MAX_INT, concurrency=1)
+    assert (created["name"], created["monthly_quota"]) == ("é" * 100, keys.MAX_INT)

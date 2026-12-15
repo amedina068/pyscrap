@@ -10,8 +10,8 @@ import unicodedata
 from dataclasses import dataclass
 
 from . import clock
-from .admin.auth import MAX_INT
 
+MAX_INT = 2**63 - 1  # The SQLite INTEGER limit. A larger int gives OverflowError.
 # The hash is not in this list, so no caller can show it.
 COLUMNS = "id, name, prefix, monthly_quota, max_concurrency, created_at, revoked_at, last_used_at"
 

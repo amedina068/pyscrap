@@ -258,3 +258,14 @@ def test_the_session_probe_answers_204_with_a_session_and_401_without(owned):
     assert owned.get("/admin/api/session").json() == {"message": "Log in first.", "field": ""}
     login(owned)
     assert owned.get("/admin/api/session").status_code == 204
+
+
+def test_a_login_password_with_a_lone_surrogate_is_wrong_and_counts(owned):
+    body = (
+        '{"password": "eleven char\\ud800"}'  # No UTF-8 form, so httpx cannot send it with json=.
+    )
+    headers = ORIGIN | {"content-type": "application/json"}
+    answers = [owned.post("/admin/api/login", content=body, headers=headers) for _ in range(4)]
+    assert [answer.status_code for answer in answers] == [401] * 4
+    assert answers[0].json() == {"message": "Wrong password.", "field": "password"}
+    assert answers[3].json()["message"] == auth.LAST_TRY

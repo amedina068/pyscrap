@@ -8,10 +8,10 @@ from contextlib import contextmanager, suppress
 from dataclasses import asdict
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, field_validator
 from pydantic_core import PydanticCustomError
 
-from .. import clock, config, fetch, proxies
+from .. import clock, config, fetch, keys, proxies
 from . import auth
 
 router = APIRouter()
@@ -22,10 +22,23 @@ SAVE_CHECK = "UPDATE proxies SET last_check_at = ?, last_check_ok = ?, last_chec
 
 class ProxyBody(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
-    label: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$")
+    label: str
     url: str | None = None  # An edit with no url keeps the URL.
     country: str | None = None
     premium: bool = False
+
+    @field_validator("label")
+    @classmethod
+    def _label(cls, label: str) -> str:
+        # The same rules and words as the key names.
+        if not label:
+            raise PydanticCustomError("label", "Type a label.")
+        if len(label) > 100:
+            raise PydanticCustomError("label", "Use 100 characters or fewer.")
+        if any(keys.hidden(char) for char in label):
+            message = "Remove the control and invisible characters from the label."
+            raise PydanticCustomError("label", message)
+        return label
 
     @field_validator("country")
     @classmethod

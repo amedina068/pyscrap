@@ -1,6 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
+from fastapi import FastAPI
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -47,3 +48,8 @@ class Settings(BaseSettings):
 @lru_cache
 def settings() -> Settings:
     return Settings()
+
+
+def of_app(app: FastAPI) -> Settings:
+    """The settings of the app. With none, the settings of the environment."""
+    return app.state.settings or settings()

@@ -200,7 +200,7 @@ async def fetch_http(
                 url=current,
                 content=response.content,
                 content_type=content_type,
-                text=response.text if _is_text(content_type) else None,
+                text=response.text if is_text(content_type) else None,
                 headers=dict(response.headers),
             )
         raise FetchError(f"more than {MAX_REDIRECTS} redirects")
@@ -217,7 +217,7 @@ def _pin(url: str, addresses: list[str]) -> dict:
     return {CurlOpt.RESOLVE: [f"{host}:{port}:{ips}"]}
 
 
-def _is_text(content_type: str) -> bool:
+def is_text(content_type: str) -> bool:
     ct = content_type.lower()
     return ct == "" or ct.startswith("text/") or "json" in ct or "xml" in ct or "javascript" in ct
 

@@ -1,4 +1,4 @@
-"""The admin API: keys, proxies, log, and playground (PRD T-051 to T-053)."""
+"""The admin API: keys, proxies, log, and playground (PRD T-051 to T-054)."""
 
 import hashlib
 import threading
@@ -7,15 +7,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi.responses import Response
 from fixtures.forward_proxy import ForwardProxy
 
 from pyscrap import db, fetch, owner, proxies, requestlog
-from pyscrap.admin import log
+from pyscrap.admin import log, playground
 from pyscrap.admin import proxies as proxies_api
 from pyscrap.config import settings
+from pyscrap.scrape import Outcome
 
 ORIGIN = {"origin": "http://testserver"}
 PASSWORD = "proxy-pw-S3CRET"
+URL = f"http://proxyuser:{PASSWORD}@127.0.0.1:3128"
 
 
 @pytest.fixture
@@ -44,6 +47,8 @@ def test_keys_show_the_prefix_and_usage_never_the_hash(admin):
     assert (missing.status_code, missing.json()["message"]) == (404, "No key has the id 99.")
     assert admin.post("/admin/api/keys", json={"name": " "}).json()["field"] == "name"
     assert admin.post("/admin/api/keys/-1/revoke").status_code == 422
+    for name in ("playground", "env:1"):
+        assert admin.post("/admin/api/keys", json={"name": name}).json()["field"] == "name"
 
 
 @pytest.fixture
@@ -79,12 +84,20 @@ def test_proxy_answers_show_display_and_never_the_password(admin, forward_proxy)
     added = admin.post("/admin/api/proxies", json={"label": "a", "url": forward_proxy.url})
     assert added.json()["display"] == f"http://proxyuser:***@127.0.0.1:{forward_proxy.port}"
     path = f"/admin/api/proxies/{added.json()['id']}"
-    edited = admin.put(path, json={"label": "b", "country": "US", "enabled": False})
+    edited = admin.put(path, json={"label": " b ", "country": "US", "enabled": False})
     assert [edited.json()[k] for k in ("label", "country", "enabled")] == ["b", "us", False]
     bad = admin.post("/admin/api/proxies", json={"label": "c", "url": f"ftp://u:{PASSWORD}@h"})
     assert (bad.status_code, bad.json()["field"]) == (400, "url")
     listed = admin.get("/admin/api/proxies")
     assert all(PASSWORD not in r.text for r in (added, edited, bad, listed))
+    for body, field in (
+        ({"label": "a\x07b"}, "label"),
+        ({"label": "a", "country": "usa"}, "country"),
+    ):
+        assert admin.post("/admin/api/proxies", json=body | {"url": URL}).json()["field"] == field
+    db.connect(settings().db_path).execute("UPDATE proxies SET url_encrypted = x'00'")
+    unreadable = admin.post(f"{path}/test")
+    assert (unreadable.status_code, unreadable.json()["message"]) == (409, proxies.UNREADABLE)
     assert [admin.delete(path).status_code, admin.delete(path).status_code] == [204, 404]
 
 
@@ -93,6 +106,7 @@ def test_proxy_answers_show_display_and_never_the_password(admin, forward_proxy)
     [
         ("ok", (True, "203.0.113.7", None)),
         ("wrong password", (False, None, "Proxy authentication failed")),
+        ("https wrong password", (False, None, "Proxy authentication failed")),
         ("closed port", (False, None, "Connection refused")),
         ("slow", (False, None, "Timed out after 0.2 s")),
     ],
@@ -102,7 +116,10 @@ def test_a_proxy_test_stores_ok_the_exit_ip_or_a_reason(
 ):
     port = 1 if case == "closed port" else forward_proxy.port
     url = f"http://proxyuser:{PASSWORD}@127.0.0.1:{port}"
-    forward_proxy.wrong_password = case == "wrong password"
+    forward_proxy.wrong_password = "wrong password" in case
+    if case.startswith("https"):  # curl sends CONNECT, and the proxy answers 407.
+        monkeypatch.setenv("PYSCRAP_PROXY_CHECK_URL", check_url.replace("http:", "https:"))
+        settings.cache_clear()
     if case == "slow":
         monkeypatch.setattr(proxies_api, "CHECK_TIMEOUT", 0.2)
         monkeypatch.setenv("PYSCRAP_PROXY_CHECK_URL", f"{check_url}/slow")
@@ -113,6 +130,7 @@ def test_a_proxy_test_stores_ok_the_exit_ip_or_a_reason(
     assert PASSWORD not in tested.text
     [row] = admin.get("/admin/api/proxies").json()
     assert (row["last_check_ok"], row["last_exit_ip"], row["last_check_error"]) == result
+    assert row["last_check_latency_ms"] == tested.json()["latency_ms"]
 
 
 @pytest.mark.parametrize(
@@ -137,7 +155,7 @@ ROW |= {"url": "https://example.com/", "render_js": 0, "transport": "http", "pro
 ROW |= {"status": 200, "kind": "ok", "duration_ms": 5, "bytes": 10, "error": None}
 
 
-def test_log_pages_have_no_duplicate_when_rows_arrive_and_filters_work(admin):
+def test_log_pages_have_no_duplicate_when_rows_arrive_and_filters_work(admin, monkeypatch):
     conn = db.connect(settings().db_path)
 
     def add(n: int, **changes) -> None:
@@ -156,20 +174,75 @@ def test_log_pages_have_no_duplicate_when_rows_arrive_and_filters_work(admin):
         assert [r["id"] for r in admin.get("/admin/api/log", params=params).json()["rows"]] == [66]
     admin.post("/admin/api/keys", json={"name": "crawler"})
     assert admin.get("/admin/api/log/labels").json() == ["crawler", "env:1", "playground"]
+    monkeypatch.setattr(log, "WINDOW", 10)  # A combined filter reads ids 57 to 66, then stops.
+    empty = admin.get("/admin/api/log", params={"label": "x", "errors": 1}).json()
+    assert (empty["rows"], empty["next_before"]) == ([], 57)
+    last = admin.get("/admin/api/log", params={"label": "x", "host": "y", "before": 5}).json()
+    assert (last["rows"], last["next_before"]) == ([], None)
 
 
 SEARCH = "SEARCH request_log USING INDEX "
+WINDOW = {"before": 101, "floor": 1}
+IN = " AND id>? AND id<?)"  # The scan stays in the id window.
 
 
 @pytest.mark.parametrize(
     "filters, plan",
     [
         ({"errors": True}, "SCAN request_log USING INDEX request_log_err"),
-        ({"label": "a", "host": "b"}, SEARCH + "request_log_host (host=?)"),
-        ({"label": "a", "errors": True}, SEARCH + "request_log_label (key_label=?)"),
+        ({"label": "a"}, SEARCH + "request_log_label (key_label=?)"),
+        ({"host": "b"}, SEARCH + "request_log_host (host=?)"),
+        ({"label": "a", "host": "b", **WINDOW}, SEARCH + "request_log_host (host=?" + IN),
+        ({"label": "a", "errors": True, **WINDOW}, SEARCH + "request_log_label (key_label=?" + IN),
+        ({"host": "b", "errors": True, **WINDOW}, SEARCH + "request_log_host (host=?" + IN),
+        (
+            {"label": "a", "host": "b", "errors": True, **WINDOW},
+            SEARCH + "request_log_host (host=?" + IN,
+        ),
     ],
 )
 def test_the_log_sql_uses_the_pinned_index(database, filters, plan):
     sql, args = log.query(**filters)
     conn = db.connect(database.path)
     assert [row[3] for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}", args)] == [plan]
+
+
+def test_the_playground_scrapes_with_its_label_and_no_usage(admin, target, monkeypatch):
+    run = admin.post(
+        "/admin/api/playground", json={"url": f"{target.url}/html", "render_js": False}
+    )
+    assert (run.json()["status"], run.json()["binary"], run.json()["truncated"]) == (
+        200,
+        False,
+        False,
+    )
+    assert "Hello fixture" in run.json()["body"] and run.json()["duration_ms"] >= 0
+    assert run.json()["headers"]["spb-initial-status-code"] == "200"
+    binary = admin.post(
+        "/admin/api/playground", json={"url": f"{target.url}/binary", "render_js": "0"}
+    )
+    assert binary.json()["binary"] and binary.json()["body"].startswith("The target sent 256 bytes")
+    refused = admin.post(
+        "/admin/api/playground", json={"url": "https://example.com", "screenshot": True}
+    )
+    assert (refused.status_code, refused.json()["message"]) == (
+        400,
+        "screenshot is not supported by this server",
+    )
+    admin.portal.call(requestlog.drain)
+    assert len(admin.get("/admin/api/log", params={"label": "playground"}).json()["rows"]) == 2
+    conn = db.connect(settings().db_path)
+    assert conn.execute("SELECT COUNT(*) FROM key_usage").fetchone() == (0,)
+    big = Outcome(Response(b"a" * 3_000_000, media_type="text/plain"), True, "ok", "http")
+    monkeypatch.setattr(playground, "run_scrape", AsyncMock(return_value=big))
+    cut = admin.post("/admin/api/playground", json={"url": "https://example.com"}).json()
+    assert (len(cut["body"]), cut["truncated"]) == (playground.MAX_BODY, True)
+
+
+def test_the_playground_keeps_the_ssrf_guard(admin, target, monkeypatch):
+    monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "false")
+    settings.cache_clear()
+    run = admin.post(
+        "/admin/api/playground", json={"url": f"{target.url}/html", "render_js": False}
+    )
+    assert (run.json()["status"], target.requests) == (400, [])

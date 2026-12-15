@@ -2,19 +2,21 @@
 
 from fastapi import APIRouter, Query, Request
 
-from .. import keys, requestlog
+from .. import config, keys, requestlog
 from . import auth
 
 router = APIRouter()
 PAGE = 50
+# A filter with two or more parts can match no row in millions. It reads one id window.
+WINDOW = 100_000
 
 
-def query(before: int | None = None, label: str = "", host: str = "", errors: bool = False):
+def query(before=None, label="", host="", errors=False, floor=None) -> tuple[str, list]:
     """The SQL of one page, newest first, with no COUNT and no OFFSET.
 
     `status >= 400` is a literal, so the partial index request_log_err can serve it.
     """
-    filters = [("id < ?", before), ("key_label = ?", label), ("host = ?", host)]
+    filters = [("id < ?", before), ("id >= ?", floor), ("key_label = ?", label), ("host = ?", host)]
     where = [sql for sql, value in filters if value] + (["status >= 400"] if errors else [])
     clause = f" WHERE {' AND '.join(where)}" if where else ""
     columns = ", ".join(["id", *requestlog.COLUMNS])
@@ -30,9 +32,21 @@ async def page(
     host: str = "",
     errors: bool = False,
 ) -> dict:
-    sql, args = query(before, label, host, errors)
-    rows = await request.app.state.db.read(lambda conn: keys._rows(conn, sql, tuple(args)))
-    return {"rows": rows, "next_before": rows[-1]["id"] if len(rows) == PAGE else None}
+    return await request.app.state.db.read(lambda conn: _page(conn, before, label, host, errors))
+
+
+def _page(conn, before: int | None, label: str, host: str, errors: bool) -> dict:
+    floor = None
+    if sum(map(bool, (label, host, errors))) > 1:
+        top = (
+            before or conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM request_log").fetchone()[0]
+        )
+        before, floor = top, max(top - WINDOW, 1)
+    sql, args = query(before, label, host, errors, floor)
+    rows = keys.rows(conn, sql, tuple(args))
+    # A short page of a window goes on below the window floor.
+    end = floor if floor and floor > 1 else None
+    return {"rows": rows, "next_before": rows[-1]["id"] if len(rows) == PAGE else end}
 
 
 @router.get("/log/labels")
@@ -40,5 +54,5 @@ async def labels(request: Request) -> list[str]:
     """It never runs DISTINCT on request_log, which can hold millions of rows."""
     sql = "SELECT DISTINCT name FROM api_keys ORDER BY name"
     names = await request.app.state.db.read(lambda conn: [n for (n,) in conn.execute(sql)])
-    env = range(1, len(auth.config_of(request.app).api_keys) + 1)
+    env = range(1, len(config.of_app(request.app).api_keys) + 1)
     return [*names, *(f"env:{n}" for n in env), "playground"]

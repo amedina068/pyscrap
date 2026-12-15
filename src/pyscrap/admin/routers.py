@@ -2,19 +2,18 @@
 
 import asyncio
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from .. import owner
-from . import auth, keys, log, proxies, setup
-from .setup import problem
+from . import auth, keys, log, playground, proxies, setup
 
 origin = Depends(auth.check_origin)
 public = APIRouter(prefix="/admin/api", dependencies=[origin])
 private = APIRouter(prefix="/admin/api", dependencies=[origin, Depends(auth.require_session)])
 public.add_api_route("/setup/status", setup.setup_status, methods=["GET"])
 public.add_api_route("/setup", setup.setup, methods=["POST"])
-for module in (keys, log, proxies):
+for module in (keys, log, playground, proxies):
     private.include_router(module.router)
 
 
@@ -28,13 +27,13 @@ async def login(body: LoginBody, request: Request) -> Response:
     ip = request.client.host if request.client else ""
     failures = request.app.state.login_failures
     if auth.blocked(failures, ip):
-        return problem(429, auth.TOO_MANY, "")
+        raise HTTPException(429, auth.problem(auth.TOO_MANY))
     auth.add_failure(failures, ip)  # Before the first await, so concurrent tries count.
     stored, epoch = await request.app.state.db.read(owner.credentials)
     # The cheap checks come first, so a password of the wrong length never runs scrypt.
     fits = stored is not None and owner.MIN_PASSWORD <= len(body.password) <= owner.MAX_PASSWORD
     if not (fits and await asyncio.to_thread(owner.verify_password, body.password, stored)):
-        return problem(401, "Wrong password.", "password")
+        raise HTTPException(401, auth.problem("Wrong password.", "password"))
     failures.get(ip, [None]).pop()  # The cap can drop the IP while scrypt runs.
     response = Response(status_code=204)
     auth.start_session(request, response, epoch)

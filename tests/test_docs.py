@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+import pytest
+
 from pyscrap.params import UNSUPPORTED
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,3 +41,12 @@ def test_title_and_tagline_make_no_bypass_claim():
     assert "bypass" not in (title + tagline).lower()
     assert "best-effort browser challenge handling" in README
     assert "not affiliated with ScrapingBee" in README
+
+
+@pytest.mark.skipif(not (ROOT / "CONTRIBUTING.md").exists(), reason="the docs are not in this tree")
+def test_every_relative_link_in_the_docs_points_at_a_file():
+    docs = [*ROOT.glob("*.md"), *(ROOT / ".github").rglob("*.md")]
+    for doc in docs:
+        for target in re.findall(r"\]\(([^)#\s]+)", doc.read_text()):
+            if ":" not in target:
+                assert (doc.parent / target).exists(), f"{doc.name} links to {target}"

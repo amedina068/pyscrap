@@ -1,0 +1,10 @@
+name: Question or feature request
+description: Ask a question, or ask for a param or a feature.
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: Your question or request
+      description: For a ScrapingBee param, give its name and how your client uses it.
+    validations:
+      required: true

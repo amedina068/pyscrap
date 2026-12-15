@@ -68,6 +68,10 @@ def url_problem(url: str) -> str | None:
         valid_host = "%" not in host and len(host.encode("idna")) <= 253
     except UnicodeError:
         valid_host = False
+    # curl and the browsers read "127.0.0.1." as an IPv4 address. getaddrinfo cannot resolve it.
+    last = host[:-1].rsplit(".", 1)[-1].lower() if host.endswith(".") else ""
+    if last.isdigit() or last.startswith("0x"):
+        valid_host = False
     return None if valid_host else "The URL has a host that is not valid"
 
 

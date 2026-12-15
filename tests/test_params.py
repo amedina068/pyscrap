@@ -74,6 +74,8 @@ HOST = "The URL has a host that is not valid"
         ("http:///path", "The URL has no host"),
         ("http://exa%20mple.com/", HOST),
         ("http://%31%32%37.0.0.1/", HOST),
+        ("http://127.0.0.1.:8080/", HOST),
+        ("http://0x7f.1./", HOST),
         (f"http://{'a' * 300}.com/", HOST),
         ("http://" + "a" * 60 + ".a" * 100 + ".com/", HOST),
         (

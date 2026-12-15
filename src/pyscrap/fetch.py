@@ -245,7 +245,12 @@ async def _get_browser() -> Browser:
     async with _browser_lock:
         if _browser is None or not _browser.is_connected():
             # WebRTC UDP does not go through a proxy, so WebRTC sends no UDP at all.
-            args = ["--webrtc-ip-handling-policy=disable_non_proxied_udp"]
+            # Full Chromium reads only the first switch. The Playwright headless shell
+            # reads only the second switch. Each build ignores the other switch.
+            args = [
+                "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+                "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            ]
             if not settings().allow_private:
                 # All traffic goes through the egress proxy. <-loopback> includes loopback.
                 _egress = _egress or await egress.EgressProxy.start()

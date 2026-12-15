@@ -44,4 +44,5 @@ test('the filters show the no-match state, and Clear filters goes back', async (
   fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[1])
   await screen.findByText(/No requests yet/)
   expect(screen.getByLabelText('Host')).toHaveProperty('value', '')
+  expect(document.activeElement).toBe(screen.getByLabelText('Key'))
 })

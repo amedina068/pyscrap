@@ -44,6 +44,7 @@ export function LogPage() {
   const clear = () => {
     form.current?.reset()
     setFilters(NONE)
+    document.getElementById('log-label')?.focus()
   }
   return (
     <>

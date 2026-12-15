@@ -156,7 +156,7 @@ function Field({ name, label, hint, error, ...input }: FieldProps) {
   return (
     <p>
       <label htmlFor={id}>{label}</label>{' '}
-      <input id={id} name={name} aria-invalid={bad || undefined}
+      <input id={id} name={name} aria-invalid={bad || undefined} autoComplete="off" spellCheck={false}
         aria-describedby={described || undefined} {...input} />
       {hint && <small id={`${id}-hint`}> {hint}</small>}
       {bad && <span id={`${id}-error`} role="alert">{error.message}</span>}

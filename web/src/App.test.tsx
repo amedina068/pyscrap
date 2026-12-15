@@ -57,9 +57,9 @@ test('a network failure shows a retry button', async () => {
 })
 
 test('logout clears the query cache and goes to the login page', async () => {
-  answers(READY, [204], [204], READY)
+  answers(READY, [204], [200, []], [204], READY)
   const { client } = renderWithClient(<App />)
-  client.setQueryData(['keys'], ['cached key'])
+  client.setQueryData(['keys'], [])
   fireEvent.click(await screen.findByRole('button', { name: 'Log out' }))
   expect(await screen.findByRole('heading', { name: 'Log in to pyscrap' })).toBeTruthy()
   expect(client.getQueryData(['keys'])).toBeUndefined()

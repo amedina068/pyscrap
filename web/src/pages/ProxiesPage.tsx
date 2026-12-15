@@ -35,10 +35,15 @@ export function ProxiesPage() {
     setDeleting(null)
     if (message) setResult(message)
   }
+  // A dialog clears the status line. Then a message that is the same as the last one is announced again.
+  const open = (dialog: () => void) => {
+    setResult('')
+    dialog()
+  }
   return (
     <>
       <h1>Proxies</h1>
-      <button type="button" onClick={() => setEditing('new')}>Add proxy</button>
+      <button type="button" onClick={() => open(() => setEditing('new'))}>Add proxy</button>
       <p role="status">{result}</p>
       {list.error && <p role="alert">{list.error.message}</p>}
       {list.data?.length === 0 && (
@@ -48,7 +53,9 @@ export function ProxiesPage() {
         </p>
       )}
       {!!list.data?.length && (
-        <div className="table-scroll">
+        // The buttons scroll the box only to themselves, so the box takes the focus for the keyboard.
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- A keyboard user must scroll it.
+        <div className="table-scroll" role="region" aria-label="Proxies" tabIndex={0}>
           <table>
             <thead>
               <tr>
@@ -81,9 +88,9 @@ export function ProxiesPage() {
                           {testing ? 'Testing…' : 'Test'}
                         </button>
                         <button type="button" aria-label={`Edit ${proxy.label}`}
-                          onClick={() => setEditing(proxy)}>Edit</button>
+                          onClick={() => open(() => setEditing(proxy))}>Edit</button>
                         <button type="button" aria-label={`Delete ${proxy.label}`}
-                          onClick={() => setDeleting(proxy)}>Delete</button>
+                          onClick={() => open(() => setDeleting(proxy))}>Delete</button>
                       </div>
                     </td>
                   </tr>

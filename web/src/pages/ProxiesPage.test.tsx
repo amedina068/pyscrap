@@ -23,7 +23,9 @@ test('a test keeps the focus, sends one request, announces the reason, and an un
   renderPage()
   const cell = await screen.findByText(lost.error)
   expect(document.querySelector('img')).toBeNull()
-  expect(document.querySelector('.table-scroll > table')).not.toBeNull()
+  const region = screen.getByRole('region', { name: 'Proxies' })
+  expect([region.className, region.getAttribute('tabindex')]).toEqual(['table-scroll', '0'])
+  expect(region.querySelector('table')).not.toBeNull()
   expect(within(cell.closest('tr')!).getByRole('button', { name: 'Test Old' })).toHaveProperty('disabled', true)
   const status = screen.getByRole('status')
   const button = screen.getByRole('button', { name: `Test ${row.label}` })
@@ -109,4 +111,18 @@ test('delete starts on Cancel, shows the URL, sends one request, and moves the f
   expect(fetch.mock.calls[1]).toEqual(['/admin/api/proxies/7', expect.objectContaining({ method: 'DELETE' })])
   expect(screen.getByRole('status').textContent).toBe(`Proxy ${row.label} deleted.`)
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Proxies' })))
+})
+
+test('a second delete with the same text clears the status first, so it is announced again', async () => {
+  const twin = { ...row, id: 9 }
+  answers([200, [row, twin]], [204], [200, [twin]], [204], [200, []])
+  renderPage()
+  const status = screen.getByRole('status')
+  for (const proxy of [row, twin]) {
+    fireEvent.click((await screen.findAllByRole('button', { name: `Delete ${proxy.label}` }))[0])
+    expect(status.textContent).toBe('')
+    const dialog = screen.getByRole('dialog', { name: 'Delete proxy' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(status.textContent).toBe(`Proxy ${proxy.label} deleted.`))
+  }
 })

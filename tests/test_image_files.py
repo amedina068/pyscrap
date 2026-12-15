@@ -1,5 +1,6 @@
 """Static checks of the container files. scripts/image-smoke.sh runs the image itself."""
 
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -83,3 +84,24 @@ def test_the_compat_smoke_runs_every_browser_test_and_fails_on_a_missing_browser
     smoke = (ROOT / "scripts" / "image-smoke.sh").read_text()
     assert "-e PYSCRAP_REQUIRE_BROWSERS=1" in smoke
     assert "pytest -q -p no:cacheprovider -m browser tests" in smoke
+
+
+def test_ci_local_fails_in_ci_when_npm_is_missing(tmp_path):
+    # Stub the other tools, so that only npm is missing. Do not link /usr/bin, it has npm.
+    for tool in ("uv", "shellcheck", "actionlint"):
+        (tmp_path / tool).write_text("#!/bin/sh\nexit 0\n")
+        (tmp_path / tool).chmod(0o755)
+    for tool in ("bash", "dirname"):
+        (tmp_path / tool).symlink_to(f"/usr/bin/{tool}")
+    env = {"PATH": str(tmp_path), "CI": "true"}
+    result = subprocess.run(
+        [ROOT / "scripts" / "ci-local.sh"], capture_output=True, text=True, env=env
+    )
+    assert result.returncode == 1
+    assert "npm is missing, so the web checks did not run." in result.stderr
+
+
+def test_ci_pins_node_22_by_commit_sha():
+    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert re.search(r"uses: actions/setup-node@[0-9a-f]{40} #", ci)
+    assert "node-version: 22\n" in ci

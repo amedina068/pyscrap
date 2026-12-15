@@ -5,6 +5,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# A missing tool stops the gate in CI. On a developer machine, it only gives a note.
+missing() {
+  echo "ci-local: $1 is missing, so the $2 checks did not run." >&2
+  [[ "${CI:-}" != true ]]
+}
+
 # Check the lock first, because uv run can change it.
 uv lock --check
 uv run ruff check
@@ -28,14 +34,8 @@ if (bytes > 150 * 1024) {
 }
 JS
 else
-  echo "ci-local: npm is not installed, so the web checks did not run." >&2
+  missing npm web
 fi
-
-# A missing tool stops the gate in CI. On a developer machine, it only gives a note.
-missing() {
-  echo "ci-local: $1 is missing, so the $2 checks did not run." >&2
-  [[ "${CI:-}" != true ]]
-}
 
 # Without a binary, run the tool in its pinned container with no network.
 in_container() {

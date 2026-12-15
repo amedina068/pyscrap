@@ -81,7 +81,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(HTTPException)
     async def admin_errors(request: Request, exc: HTTPException) -> Response:
-        # Every admin error has one shape: {"message", "field"}.
+        # The scrape API errors have the shape {"message"} and cost 0. This includes the
+        # 404 and 405 answers of the router. Every admin error has the shape {"message", "field"}.
+        if request.url.path.startswith("/api/"):
+            response = error_response(exc.status_code, str(exc.detail))
+            response.headers.update(exc.headers or {})
+            return response
         if not request.url.path.startswith("/admin/"):
             return await http_exception_handler(request, exc)
         body = exc.detail if isinstance(exc.detail, dict) else auth.problem(str(exc.detail))

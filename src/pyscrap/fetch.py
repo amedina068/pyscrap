@@ -25,7 +25,8 @@ from .guard import (  # noqa: F401 (re-exports)
 
 MAX_REDIRECTS = 10
 # A larger target body is a fetch error. Each redirect hop has this cap.
-MAX_BODY_BYTES = 50 * 1024 * 1024
+MB = 1024 * 1024
+MAX_BODY_BYTES = 50 * MB
 # ScrapingBee blocks these resource types when block_resources is true (its default).
 BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
 
@@ -192,7 +193,8 @@ async def fetch_http(
                 )
             except Exception as exc:  # curl_cffi raises one class per curl error
                 if getattr(exc, "code", None) == CurlECode.FILESIZE_EXCEEDED:
-                    raise FetchError("the target sent more than 50 MB") from exc
+                    message = f"the target sent more than {MAX_BODY_BYTES // MB} MB"
+                    raise FetchError(message) from exc
                 raise wrap_error(exc, proxy=proxy) from exc
 
             location = response.headers.get("location")

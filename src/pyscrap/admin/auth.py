@@ -23,7 +23,9 @@ def problem(message: str, field: str = "") -> dict[str, str]:
 
 
 LOG_IN_FIRST = problem("Log in first.")
-BAD_ORIGIN = problem("The Origin header must match the Host.")
+BAD_ORIGIN = problem(
+    "The Origin did not match the Host (a reverse proxy must pass the original Host header)."
+)
 TOO_MANY = "Too many failed attempts. Try again in 15 minutes."
 MAX_FAILURES = 5
 FAILURE_WINDOW = timedelta(minutes=15)

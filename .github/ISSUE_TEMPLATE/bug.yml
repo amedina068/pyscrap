@@ -6,7 +6,7 @@ body:
     id: version
     attributes:
       label: Version and install method
-      placeholder: 0.1.0, the Docker image
+      description: The output of pyscrap status --json, and the image or a source install.
     validations:
       required: true
   - type: textarea

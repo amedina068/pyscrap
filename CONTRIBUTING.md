@@ -19,6 +19,7 @@ The project pins `playwright==1.62.*` and `camoufox==0.5.9`. A new browser build
 - Run the browser tests with `uv run pytest -m browser`. They skip when Chromium or Camoufox is missing.
 - The compat suite in `tests/compat/` uses the official ScrapingBee Python client. Each change to the scrape API must keep it green.
 - `scripts/image-smoke.sh` builds the image and checks it. `scripts/image-smoke.sh compat` runs the full compat suite in the image.
+- Before a release, run `RELEASE=1 uv run pytest tests/test_docs.py`. It fails while a doc has a placeholder.
 - Write the failing test first, then the fix. Use `example.com` and synthetic data in fixtures.
 - Keep a change small. Do not add a feature, a setting or an abstraction that no caller needs.
 - Never log an API key, a proxy password, a session cookie or a setup token.

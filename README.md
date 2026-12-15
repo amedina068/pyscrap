@@ -5,7 +5,7 @@
 A self-hosted scraper API that accepts the ScrapingBee HTML API contract, with best-effort browser challenge handling and an admin for keys, quotas and proxies.
 
 ```sh
-docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data ghcr.io/amedina068/pyscrap
+docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data --shm-size=1g ghcr.io/amedina068/pyscrap
 docker logs pyscrap 2>&1 | tail -2
 #   ✓ pyscrap is ready (5.0s)
 #   → Open http://localhost:8080/setup?token=... (valid for 1 hour, until you set a password)
@@ -17,9 +17,18 @@ Open the setup URL, set a password of 12 or more characters, and create an API k
 curl "http://localhost:8080/api/v1/?api_key=YOUR_API_KEY&url=https://example.com"
 ```
 
-The image is for `linux/amd64` only. If you lose the setup URL, run `docker exec pyscrap pyscrap setup-url`. To install with an AI agent, give it [INSTALL.md](INSTALL.md).
+Chromium needs more than the default 64 MB of `/dev/shm`, so keep `--shm-size=1g`. The image is for `linux/amd64` only. If you lose the setup URL, run `docker exec pyscrap pyscrap setup-url`. To install with an AI agent, give it [INSTALL.md](INSTALL.md).
 
 pyscrap is not affiliated with ScrapingBee. pyscrap is compatible with the ScrapingBee HTML API for the parameters in the [Supported params](#supported-params) table.
+
+## Migrate from ScrapingBee
+
+Change the base URL from `https://app.scrapingbee.com/api/v1/` to `http://localhost:8080/api/v1/`, and use a pyscrap key. The official Python SDK has no base URL argument, so set the attribute after you create the client:
+
+```python
+client = ScrapingBeeClient(api_key="YOUR_API_KEY")
+client.HTML_API_URL = "http://localhost:8080/api/v1/"
+```
 
 ## What pyscrap is
 
@@ -30,7 +39,7 @@ A client of the ScrapingBee HTML API changes only the base URL and the key. The 
 | pyscrap | The ScrapingBee HTML API contract, browser challenge handling, and an admin for keys, quotas and proxies |
 | Firecrawl | Its own API |
 | FlareSolverr, Byparr | Cloudflare challenge handling only |
-| Browserless | A browser only |
+| Browserless | Headless browsers with its own REST API |
 
 ## Supported params
 
@@ -39,9 +48,10 @@ A client of the ScrapingBee HTML API changes only the base URL and the key. The 
 | `api_key`, `url`, `render_js`, `wait`, `wait_for`, `extract_rules`, `forward_headers`, `block_resources`, `timeout` | Supported |
 | `premium_proxy`, `country_code` | Select from the proxy pool. No effect when the pool is empty. |
 | `screenshot`, `screenshot_full_page`, `screenshot_selector`, `js_scenario`, `json_response`, `session_id`, `own_proxy`, `stealth_proxy`, `ai_query`, `ai_extract_rules` | 400 when present with a truthy value |
-| Any other param | Ignored |
+| `cookies`, `device`, `window_width`, `window_height`, `block_ads`, `return_page_source`, `transparent_status_code`, `custom_google`, and any other param | Ignored. No error. |
 
-- A flag is false only for `0`, `false`, `no`, `off`, or an empty value. Every other value counts as true, for example `render_js=maybe`.
+- A flag with no value or an empty value gets its default. A flag is false for `0`, `false`, `no` and `off`. Every other value counts as true, for example `render_js=maybe`.
+- An ignored param has no effect, so the page can differ from the ScrapingBee page.
 - `render_js` and `block_resources` are on by default, as in ScrapingBee.
 - `wait` and `timeout` are in milliseconds. pyscrap uses a `wait` of 35000 at most.
 - The key can also come in an `Authorization: Bearer <key>` header. The `api_key` param wins.
@@ -52,9 +62,10 @@ A client of the ScrapingBee HTML API changes only the base URL and the key. The 
 |---|---|
 | The status of the target | The target answered. A 4xx or 5xx of the target passes through. |
 | 400 | A missing `url`, `extract_rules` that is not valid JSON, an unsupported param, a private target, or `No proxy matches premium_proxy=<v> country_code=<cc>` |
+| 400 after the target answered | An extract rule failed, or `extract_rules needs a text response, and the target sent binary data`. The request counts as usage. |
 | 401 | `Invalid api_key`, or `Monthly API calls limit reached: <quota>`. A 401 can mean that the key reached its quota. |
 | 429 | `Too many concurrent requests` |
-| 500 | `The target did not answer in <n> s`, `The Cloudflare challenge did not finish`, or another fetch error |
+| 500 | `The target did not answer in <n> s`, `The Cloudflare challenge did not finish`, `Cannot decrypt this proxy. Add it again.`, or another fetch error |
 
 ## API keys and quotas
 
@@ -80,12 +91,15 @@ pyscrap checks that the target name resolves to a public address. Without a prox
 
 The quick start binds to `127.0.0.1`. Do not publish port 8080 to the internet, because a stranger can open `/setup` before you.
 
-1. Put an HTTPS reverse proxy (Caddy or nginx) in front of `127.0.0.1:8080`.
-2. Set `FORWARDED_ALLOW_IPS` to the address of the reverse proxy, as the container sees it. For a proxy on the same host, this is usually the Docker gateway, for example `172.17.0.1`.
-3. Open the setup URL with your HTTPS host in place of `http://localhost:8080`.
-4. To stop the container, use `docker stop -t 30 pyscrap`. pyscrap needs up to 15 s to finish the open requests and write the log.
+1. Find the address of your reverse proxy, as the container sees it. For a proxy on the same host, this is usually the Docker gateway, for example `172.17.0.1`.
+2. Start the container with the quick start command plus `-e FORWARDED_ALLOW_IPS=<that address>`. Keep `--shm-size=1g`.
+3. Put an HTTPS reverse proxy (Caddy or nginx) in front of `127.0.0.1:8080`.
+4. Open the setup URL with your HTTPS host in place of `http://localhost:8080`.
+5. To stop the container, use `docker stop -t 30 pyscrap`. pyscrap needs up to 15 s to finish the open requests and write the log.
 
 Without `FORWARDED_ALLOW_IPS`, all clients have the IP of the reverse proxy. Then 5 failed logins from anyone lock out the owner for up to 15 minutes. Also, the session cookie loses the `Secure` flag, because pyscrap sees HTTP.
+
+Do not set `FORWARDED_ALLOW_IPS=*`. With `*`, any client can send a false `X-Forwarded-For` header and get around the login limit.
 
 ## Settings
 
@@ -104,6 +118,8 @@ Without `FORWARDED_ALLOW_IPS`, all clients have the IP of the reverse proxy. The
 | `PYSCRAP_CHROMIUM_PATH` | empty (the Playwright Chromium) | Another Chromium binary |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | The reverse proxies that pyscrap trusts |
 
+`PYSCRAP_ALLOW_PRIVATE` is for the tests only. It turns off the guard against private targets. Never set it on an instance.
+
 ## CLI
 
 Run each command in the container with `docker exec pyscrap pyscrap <command>`. With `--json`, a command prints one JSON object on stdout. The exit codes are `0` (success), `1` (failed), `2` (bad input) and `3` (conflict).
@@ -114,12 +130,12 @@ If you forget the password, run `pyscrap owner:reset`. It removes the owner, end
 
 ## Upgrade
 
-Back up the volume first. pyscrap migrates the database when it starts, and an older version refuses a newer database.
+Back up the volume first. Add the same `-e` options that you used before. pyscrap migrates the database when it starts, and an older version refuses a newer database.
 
 ```sh
 docker pull ghcr.io/amedina068/pyscrap
 docker stop -t 30 pyscrap && docker rm pyscrap
-docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data ghcr.io/amedina068/pyscrap
+docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data --shm-size=1g ghcr.io/amedina068/pyscrap
 ```
 
 ## Backup

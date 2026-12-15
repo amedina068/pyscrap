@@ -1,5 +1,6 @@
 """Checks of the release docs against the code."""
 
+import os
 import re
 from pathlib import Path
 
@@ -25,7 +26,7 @@ def readme_params() -> dict[str, set[str]]:
     for line in section.splitlines():
         if line.startswith("| `"):
             names, effect = line.strip("|").split("|")[:2]
-            rows[effect.split()[0]] = set(re.findall(r"`(\w+)`", names))
+            rows[effect.split()[0].strip(".,")] = set(re.findall(r"`(\w+)`", names))
     return rows
 
 
@@ -34,6 +35,14 @@ def test_params_table_matches_the_code():
     assert rows["Supported"] == code_params() - POOL
     assert rows["Select"] == POOL
     assert rows["400"] == set(UNSUPPORTED)
+    assert rows["Ignored"] and rows["Ignored"].isdisjoint(code_params() | set(UNSUPPORTED))
+
+
+def test_every_docker_run_of_the_image_gives_the_browsers_shared_memory():
+    runs = [line for line in README.splitlines() if line.startswith("docker run -d")]
+    assert runs
+    for line in runs:
+        assert "--shm-size=1g" in line, line
 
 
 def test_title_and_tagline_make_no_bypass_claim():
@@ -50,3 +59,9 @@ def test_every_relative_link_in_the_docs_points_at_a_file():
         for target in re.findall(r"\]\(([^)#\s]+)", doc.read_text()):
             if ":" not in target:
                 assert (doc.parent / target).exists(), f"{doc.name} links to {target}"
+
+
+@pytest.mark.skipif(os.environ.get("RELEASE") != "1", reason="the release checklist sets RELEASE=1")
+def test_no_placeholder_is_left_for_the_release():
+    for doc in [*ROOT.glob("*.md"), *(ROOT / ".github").rglob("*.md")]:
+        assert "MAINTAINER-CONTACT" not in doc.read_text(), doc.name

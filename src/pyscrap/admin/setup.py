@@ -19,8 +19,16 @@ class SetupBody(BaseModel):
 OWNER_EXISTS = "This instance already has an owner. Log in with the password."
 
 
-async def setup_status(request: Request) -> dict[str, bool]:
-    return {"needs_setup": not await request.app.state.db.read(owner.exists)}
+async def setup_status(request: Request, token: str | None = None) -> dict[str, bool | str]:
+    """With a token, also say if the setup form can use it, so the page can check it first."""
+    needs_setup = not await request.app.state.db.read(owner.exists)
+    if token is None:
+        return {"needs_setup": needs_setup}
+    data_dir = config.of_app(request.app).data_dir
+    message = owner.token_problem(data_dir, token) if needs_setup else OWNER_EXISTS
+    if message is None:
+        return {"needs_setup": True, "token_ok": True}
+    return {"needs_setup": needs_setup, "token_ok": False, "message": message}
 
 
 async def setup(body: SetupBody, request: Request) -> Response:
@@ -28,10 +36,10 @@ async def setup(body: SetupBody, request: Request) -> Response:
     data_dir = config.of_app(request.app).data_dir
     if await database.read(owner.exists):
         raise HTTPException(409, auth.problem(OWNER_EXISTS, "token"))
-    if not owner.token_ok(data_dir, body.token):
-        raise HTTPException(403, auth.problem(owner.INVALID_LINK, "token"))
-    if not owner.MIN_PASSWORD <= len(body.password) <= owner.MAX_PASSWORD:
-        raise HTTPException(400, auth.problem(owner.PASSWORD_LENGTH, "password"))
+    if message := owner.token_problem(data_dir, body.token):
+        raise HTTPException(403, auth.problem(message, "token"))
+    if message := owner.password_problem(body.password):
+        raise HTTPException(422, auth.problem(message, "password"))
     password_hash = await asyncio.to_thread(owner.hash_password, body.password)
     # Two requests can pass the read above. The write transaction lets only one add the owner.
     epoch = await database.write(partial(owner.create, password_hash=password_hash))

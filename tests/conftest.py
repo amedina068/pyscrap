@@ -1,5 +1,6 @@
 """Shared fixtures for the tests."""
 
+import asyncio
 import json
 import os
 import socket
@@ -11,6 +12,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 from fixtures.target import TargetServer
+from playwright.async_api import async_playwright
 
 from pyscrap import clock, cloudflare, fetch
 from pyscrap.app import create_app
@@ -18,6 +20,51 @@ from pyscrap.config import Settings, settings
 from pyscrap.db import Database, migrate
 
 TEST_KEY = "test-key"
+
+
+def _chromium_launches() -> bool:
+    async def probe() -> None:
+        path = Settings(_env_file=None).chromium_path or None
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(executable_path=path)
+            await browser.close()
+
+    try:
+        asyncio.run(probe())
+    except Exception:
+        return False
+    return True
+
+
+def _camoufox_installed() -> bool:
+    from camoufox.pkgman import launch_path
+
+    try:
+        launch_path()
+    except Exception:
+        return False
+    return True
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    """Skip the browser tests when a browser is missing. It runs after the -m deselection.
+
+    With PYSCRAP_REQUIRE_BROWSERS=1, a missing browser stops the run with exit code 1.
+    """
+    browser_items = [item for item in items if "browser" in item.keywords]
+    if not browser_items:
+        return
+    checks = {"Chromium": _chromium_launches(), "Camoufox": _camoufox_installed()}
+    missing = [name for name, ok in checks.items() if not ok]
+    if not missing:
+        return
+    reason = f"browser not found: {', '.join(missing)}"
+    if os.environ.get("PYSCRAP_REQUIRE_BROWSERS") == "1":
+        # The image sets the flag, so a broken browser fails CI and does not skip.
+        pytest.exit(f"{reason}. PYSCRAP_REQUIRE_BROWSERS=1 makes this an error.", returncode=1)
+    for item in browser_items:
+        item.add_marker(pytest.mark.skip(reason=reason))
 
 
 @pytest.fixture(autouse=True)

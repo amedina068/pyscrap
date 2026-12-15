@@ -77,3 +77,9 @@ def test_check_version_fails_on_a_branch_with_a_tag_name(tmp_path):
     assert result.returncode == 1
     assert f"v{VERSION} is a branch, not a tag." in result.stderr
     assert not (tmp_path / "output").exists()
+
+
+def test_the_compat_smoke_runs_every_browser_test_and_fails_on_a_missing_browser():
+    smoke = (ROOT / "scripts" / "image-smoke.sh").read_text()
+    assert "-e PYSCRAP_REQUIRE_BROWSERS=1" in smoke
+    assert "pytest -q -p no:cacheprovider -m browser tests" in smoke

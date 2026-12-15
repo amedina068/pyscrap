@@ -2,7 +2,7 @@
 # Build the pyscrap image and check that it works. CI and the merge gate run this script.
 # Usage: scripts/image-smoke.sh [compat]
 #   No argument: build the app image, run it, and check it.
-#   compat: build the test target and run the full compat suite in it.
+#   compat: build the test target. Run the compat suite and every browser test in it.
 # SMOKE_IMAGE=<image> checks that image and does not build one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -27,6 +27,9 @@ cleanup() { docker rm -f -v "$NAME" >/dev/null 2>&1 || true; }
 compat() {
   docker build --platform linux/amd64 --target test -t pyscrap:smoke-test .
   docker run --rm --shm-size=1g pyscrap:smoke-test pytest -q -p no:cacheprovider tests/compat
+  # PLAN section 6: the browser tests run in the image. A missing browser fails, not skips.
+  docker run --rm --shm-size=1g -e PYSCRAP_REQUIRE_BROWSERS=1 pyscrap:smoke-test \
+    pytest -q -p no:cacheprovider -m browser tests
 }
 
 start() {

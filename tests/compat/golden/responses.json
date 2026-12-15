@@ -12,7 +12,7 @@
       "headers": {"content-type": "text/plain; charset=utf-8", "spb-resolved-url": "{target}/status/404", "spb-initial-status-code": "404", "spb-cost": "0"}}},
   "redirect": {
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/redirect", "render_js": "false"}},
-    "expect": {"status": 200, "headers": {"spb-resolved-url": "{target}/html", "spb-initial-status-code": "200"}}},
+    "expect": {"status": 200, "headers": {"spb-resolved-url": "{target}/html", "spb-initial-status-code": "302"}}},
   "binary": {
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/binary", "render_js": "false"}},
     "expect": {"status": 200, "length": 256, "headers": {"content-type": "application/octet-stream", "spb-initial-status-code": "200"}}},

@@ -36,6 +36,7 @@ class Outcome:
 
 
 def _failed(status: int, message: str, kind: str, transport: str) -> Outcome:
+    message = redact(message)  # The text can hold the URL of a redirect hop.
     return Outcome(error_response(status, message), False, kind, transport, message)
 
 
@@ -137,11 +138,14 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
                 result = await cloudflare.browse(p.url, headers, deadline, **page_options)
     except fetch.ForbiddenTarget as exc:
         return _failed(400, str(exc), fetch.BLOCKED, transport)
+    except fetch.BadSelector as exc:
+        return _failed(400, str(exc), fetch.TARGET_ERROR, transport)
     except fetch.FetchError as exc:
         log.warning("fetch failed host=%s js=%s error=%s", host, p.render_js, redact(str(exc)))
-        message = f"The target could not be read: {exc}"
+        via = f" through the proxy {exc.via}" if exc.via else ""
+        message = f"The target could not be read{via}: {exc}"
         if exc.kind == fetch.TIMEOUT:
-            message = f"The target did not answer in {timeout:g} s"
+            message = f"The target did not answer in {timeout:g} s{via}"
         if exc.kind == fetch.CHALLENGE:
             message = "The Cloudflare challenge did not finish"
         return _failed(500, message, exc.kind, transport)
@@ -158,7 +162,7 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
     out_headers = {
         # A header must be ASCII. "%" is safe, so an encoded %XX stays as it is.
         "Spb-resolved-url": quote(result.url, safe=":/?#[]@!$&'()*+,;=%~"),
-        "Spb-initial-status-code": str(result.status),
+        "Spb-initial-status-code": str(result.initial_status),
         "Spb-cost": "0",
         **SANDBOX,
     }

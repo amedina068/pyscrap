@@ -1,5 +1,6 @@
 """The transports send a request through a user proxy."""
 
+import json
 import socket
 import time
 
@@ -8,8 +9,10 @@ from curl_cffi.requests import AsyncSession
 from fixtures.forward_proxy import ForwardProxy
 from fixtures.ws_sw.server import LISTENER_HOST, PAGE_HOST, PageServer
 
-from pyscrap import cloudflare, fetch, guard
+from pyscrap import cloudflare, fetch, guard, proxies
 from pyscrap.config import settings
+from pyscrap.params import parse_scrape_params
+from pyscrap.scrape import run_scrape
 
 
 @pytest.fixture
@@ -174,3 +177,29 @@ async def test_a_proxied_page_cannot_reach_the_loopback_of_this_host(
     finally:
         await (fetch.close_browser() if name == "chromium" else cloudflare.close())
         pages.stop()
+
+
+@pytest.fixture
+def silent_proxy():
+    """A proxy that takes the connection and never answers."""
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(8)
+        yield f"http://127.0.0.1:{sock.getsockname()[1]}"
+
+
+@pytest.mark.parametrize(
+    "dead, message",
+    [
+        ("silent", "The target did not answer in 1 s through the proxy qa-proxy"),
+        ("closed", "The target could not be read through the proxy qa-proxy: curl: (7) "),
+    ],
+)
+async def test_a_proxy_error_names_the_proxy(silent_proxy, database, dead, message):
+    url = silent_proxy if dead == "silent" else "http://127.0.0.1:1"
+    await proxies.add(database, "qa-proxy", url)
+    params = {"url": "http://site.example.com/", "render_js": "false", "timeout": "1000"}
+    outcome = await run_scrape(parse_scrape_params(params), {}, "env:1", database=database)
+    body = json.loads(outcome.response.body)["message"]
+    assert outcome.response.status_code == 500 and body.startswith(message)
+    assert outcome.error == body  # The log row stores the same text.

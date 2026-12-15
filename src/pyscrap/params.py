@@ -9,6 +9,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .guard import url_problem
+
 # This server does not support these ScrapingBee params.
 UNSUPPORTED = (
     "screenshot",
@@ -62,6 +64,8 @@ def parse_scrape_params(params: Mapping[str, str]) -> ScrapeParams:
     url = params.get("url")
     if not url:
         raise ParamError("The url parameter is required")
+    if problem := url_problem(url):
+        raise ParamError(problem)
 
     rules = None
     if params.get("extract_rules"):
@@ -81,7 +85,8 @@ def parse_scrape_params(params: Mapping[str, str]) -> ScrapeParams:
         block_resources=_flag(params.get("block_resources"), True),
         wait_for=params.get("wait_for") or None,
         wait_ms=min(int(wait), 35000) if wait.isdigit() else 0,
-        timeout=int(timeout) / 1000 if timeout.isdigit() else None,
+        # A timeout below 1000 ms is ignored, so the default timeout applies.
+        timeout=int(timeout) / 1000 if timeout.isdigit() and int(timeout) >= 1000 else None,
         country_code=params.get("country_code", "").lower(),
         premium_proxy=_flag(params.get("premium_proxy"), False),
     )

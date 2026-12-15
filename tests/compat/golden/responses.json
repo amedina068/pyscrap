@@ -64,8 +64,8 @@
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/html", "render_js": "false"}, "headers": {"Spb-X-Compat": "one"}},
     "expect": {"status": 200, "not_forwarded": ["x-compat", "spb-x-compat"]}},
   "timeout-param": {
-    "request": {"params": {"api_key": "{api_key}", "url": "{target}/slow?s=3", "render_js": "false", "timeout": "500"}},
-    "expect": {"status": 500, "json": {"message": "The target did not answer in 0.5 s"}}},
+    "request": {"params": {"api_key": "{api_key}", "url": "{target}/slow?s=3", "render_js": "false", "timeout": "1500"}},
+    "expect": {"status": 500, "json": {"message": "The target did not answer in 1.5 s"}}},
   "timeout-cap": {
     "env": {"PYSCRAP_TIMEOUT": "0.5"},
     "request": {"params": {"api_key": "{api_key}", "url": "{target}/slow?s=3", "render_js": "false", "timeout": "10000"}},

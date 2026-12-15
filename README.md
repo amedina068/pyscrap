@@ -1,24 +1,145 @@
 # pyscrap
 
-pyscrap is a self-hosted scraper API. It accepts the ScrapingBee HTML API contract. A client of that API changes only the base URL and the key.
+[![ci](https://github.com/amedina068/pyscrap/actions/workflows/ci.yml/badge.svg)](https://github.com/amedina068/pyscrap/actions/workflows/ci.yml)
 
-pyscrap is not affiliated with ScrapingBee.
+A self-hosted scraper API that accepts the ScrapingBee HTML API contract, with best-effort browser challenge handling and an admin for keys, quotas and proxies.
 
-> **Status:** work in progress toward v0.1. The install steps, the supported parameters, and the admin app come in later commits.
+```sh
+docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data ghcr.io/amedina068/pyscrap
+docker logs pyscrap 2>&1 | tail -2
+#   ✓ pyscrap is ready (5.0s)
+#   → Open http://localhost:8080/setup?token=... (valid for 1 hour, until you set a password)
+```
+
+Open the setup URL, set a password of 12 or more characters, and create an API key on the Keys page. Then send a request:
+
+```sh
+curl "http://localhost:8080/api/v1/?api_key=YOUR_API_KEY&url=https://example.com"
+```
+
+The image is for `linux/amd64` only. If you lose the setup URL, run `docker exec pyscrap pyscrap setup-url`. To install with an AI agent, give it [INSTALL.md](INSTALL.md).
+
+pyscrap is not affiliated with ScrapingBee. pyscrap is compatible with the ScrapingBee HTML API for the parameters in the [Supported params](#supported-params) table.
+
+## What pyscrap is
+
+A client of the ScrapingBee HTML API changes only the base URL and the key. The code of the client does not change. pyscrap fetches a page with a Chrome TLS fingerprint, or in Chromium when `render_js` is on. If the page shows a Cloudflare challenge, pyscrap opens it in Camoufox and keeps the clearance cookie. This challenge handling is best effort. Some challenges do not finish.
+
+| Tool | What it gives |
+|---|---|
+| pyscrap | The ScrapingBee HTML API contract, browser challenge handling, and an admin for keys, quotas and proxies |
+| Firecrawl | Its own API |
+| FlareSolverr, Byparr | Cloudflare challenge handling only |
+| Browserless | A browser only |
+
+## Supported params
+
+| Param | v0.1 |
+|---|---|
+| `api_key`, `url`, `render_js`, `wait`, `wait_for`, `extract_rules`, `forward_headers`, `block_resources`, `timeout` | Supported |
+| `premium_proxy`, `country_code` | Select from the proxy pool. No effect when the pool is empty. |
+| `screenshot`, `screenshot_full_page`, `screenshot_selector`, `js_scenario`, `json_response`, `session_id`, `own_proxy`, `stealth_proxy`, `ai_query`, `ai_extract_rules` | 400 when present with a truthy value |
+| Any other param | Ignored |
+
+- A flag is false only for `0`, `false`, `no`, `off`, or an empty value. Every other value counts as true, for example `render_js=maybe`.
+- `render_js` and `block_resources` are on by default, as in ScrapingBee.
+- `wait` and `timeout` are in milliseconds. pyscrap uses a `wait` of 35000 at most.
+- The key can also come in an `Authorization: Bearer <key>` header. The `api_key` param wins.
+
+## Status codes
+
+| Status | Body or cause |
+|---|---|
+| The status of the target | The target answered. A 4xx or 5xx of the target passes through. |
+| 400 | A missing `url`, `extract_rules` that is not valid JSON, an unsupported param, a private target, or `No proxy matches premium_proxy=<v> country_code=<cc>` |
+| 401 | `Invalid api_key`, or `Monthly API calls limit reached: <quota>`. A 401 can mean that the key reached its quota. |
+| 429 | `Too many concurrent requests` |
+| 500 | `The target did not answer in <n> s`, `The Cloudflare challenge did not finish`, or another fetch error |
+
+## API keys and quotas
+
+Create keys on the Keys page or with `pyscrap key:create --name <name> [--quota N] [--concurrency N]`. pyscrap stores only a hash of each key. A key can have a monthly quota (UTC months) and a limit of requests in flight (`max_concurrency`).
+
+Usage counts only a request that the target answered, with any status. The quota check comes before the fetch, and the count comes after it. Thus parallel requests can go past the quota. With `max_concurrency` set, the overshoot is less than `max_concurrency`. With no `max_concurrency`, the overshoot has no limit.
+
+You can also set keys in the environment: `PYSCRAP_API_KEYS='["<a long random key>"]'`. Env keys have no quota and no concurrency limit. pyscrap does not hash env keys, so anyone who can read the environment can read them. Use long random values.
+
+## Proxy pool
+
+Add proxies on the Proxies page, with a country and a premium flag. pyscrap encrypts each proxy URL with a key in `/data/.secrets`.
+
+- With no enabled proxy, pyscrap fetches direct. `premium_proxy` and `country_code` have no effect.
+- With enabled proxies, `premium_proxy=true` selects a premium proxy, else a standard proxy. `country_code` selects the country. pyscrap uses the matches in turn.
+- If no proxy matches, pyscrap returns 400. It never falls back to a direct fetch, because that shows the IP of your server.
+
+A proxy URL must start with `http://` or `https://`. A user name needs a password of 8 or more characters. The URL must not have a path, a query, or a fragment. SOCKS proxies are not supported. `own_proxy` is not supported, so add your proxy to the pool.
+
+pyscrap checks that the target name resolves to a public address. Without a proxy, a filter in pyscrap connects the browsers only to the checked address. A proxy from the pool replaces this filter, and the proxy resolves the name again. Thus split-horizon DNS and DNS rebinding are not covered through a proxy. A proxy inside a private network voids the guard for the names that it resolves.
+
+## Run on a server
+
+The quick start binds to `127.0.0.1`. Do not publish port 8080 to the internet, because a stranger can open `/setup` before you.
+
+1. Put an HTTPS reverse proxy (Caddy or nginx) in front of `127.0.0.1:8080`.
+2. Set `FORWARDED_ALLOW_IPS` to the address of the reverse proxy, as the container sees it. For a proxy on the same host, this is usually the Docker gateway, for example `172.17.0.1`.
+3. Open the setup URL with your HTTPS host in place of `http://localhost:8080`.
+4. To stop the container, use `docker stop -t 30 pyscrap`. pyscrap needs up to 15 s to finish the open requests and write the log.
+
+Without `FORWARDED_ALLOW_IPS`, all clients have the IP of the reverse proxy. Then 5 failed logins from anyone lock out the owner for up to 15 minutes. Also, the session cookie loses the `Secure` flag, because pyscrap sees HTTP.
+
+## Settings
+
+| Variable | Default | Effect |
+|---|---|---|
+| `PYSCRAP_API_KEYS` | `[]` | Env keys as a JSON list |
+| `PYSCRAP_HOST`, `PYSCRAP_PORT` | `0.0.0.0`, `8080` in the image | The bind address |
+| `PYSCRAP_DATA_DIR` | `/data` in the image | The database and the secrets |
+| `PYSCRAP_TIMEOUT` | `140` | The default target timeout in seconds |
+| `PYSCRAP_BROWSER_CONCURRENCY` | `3` | Chromium pages at one time |
+| `PYSCRAP_STEALTH_CONCURRENCY` | `2` | Camoufox pages at one time |
+| `PYSCRAP_HTTP_CONCURRENCY` | `16` | Plain HTTP requests at one time |
+| `PYSCRAP_PER_HOST_INTERVAL` | `0.5` | The minimum seconds between two requests to one host |
+| `PYSCRAP_LOG_RETENTION_DAYS` | `14` | The days that the request log keeps a row |
+| `PYSCRAP_PROXY_CHECK_URL` | `https://api.ipify.org?format=json` | The URL of the proxy test |
+| `PYSCRAP_CHROMIUM_PATH` | empty (the Playwright Chromium) | Another Chromium binary |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1,::1` | The reverse proxies that pyscrap trusts |
+
+## CLI
+
+Run each command in the container with `docker exec pyscrap pyscrap <command>`. With `--json`, a command prints one JSON object on stdout. The exit codes are `0` (success), `1` (failed), `2` (bad input) and `3` (conflict).
+
+`serve` (the default), `install`, `status`, `doctor [--fix]`, `setup-url`, `owner:reset`, `key:create`, `key:list`, `key:revoke <id or prefix>`.
+
+If you forget the password, run `pyscrap owner:reset`. It removes the owner, ends all sessions, and prints a new setup URL. The keys and the proxies stay.
+
+## Upgrade
+
+Back up the volume first. pyscrap migrates the database when it starts, and an older version refuses a newer database.
+
+```sh
+docker pull ghcr.io/amedina068/pyscrap
+docker stop -t 30 pyscrap && docker rm pyscrap
+docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data ghcr.io/amedina068/pyscrap
+```
+
+## Backup
+
+The volume holds the database and `/data/.secrets`. Back up both. Without `/data/.secrets`, pyscrap cannot decrypt the proxies, and you must add them again.
+
+```sh
+docker stop -t 30 pyscrap
+docker run --rm -v pyscrap:/data -v "$PWD":/backup alpine tar czf /backup/pyscrap.tgz -C /data .
+docker start pyscrap
+```
 
 ## Run from source
 
-1. Install the dependencies: `uv sync`.
-2. Install Camoufox: `uv run camoufox fetch`.
-3. Install Chromium. The default path is `/usr/bin/chromium`. To use another binary, set `PYSCRAP_CHROMIUM_PATH`.
-4. Put at least one key in `.env`: `PYSCRAP_API_KEYS=["<a long random key>"]`.
-5. Start the service: `uv run pyscrap`.
-6. Send a request: `curl "http://127.0.0.1:8790/api/v1/?api_key=<key>&url=https://example.com&render_js=false"`.
+Read [CONTRIBUTING.md](CONTRIBUTING.md). In short: `uv sync`, `uv run playwright install chromium`, `uv run camoufox fetch`, then `uv run pyscrap serve`.
 
-## Tests
+## Responsible use
 
-Run `uv run pytest`.
+Use pyscrap for your own sites and for data that you have permission to access. Obey the terms of each target site and its `robots.txt`. pyscrap comes with no warranty. The maintainer does not handle abuse reports about the use of pyscrap by other people.
 
 ## License
 
-AGPL-3.0. See [LICENSE](LICENSE).
+pyscrap is licensed under the [AGPL-3.0](LICENSE). If you change pyscrap and let other people use it over a network, you must offer them the changed source. A program that only sends requests to the pyscrap API does not become AGPL.

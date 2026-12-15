@@ -33,10 +33,17 @@ def rows(conn: sqlite3.Connection, sql: str, args: tuple = ()) -> list[dict]:
     return [dict(zip(names, row, strict=True)) for row in cursor]
 
 
+class ReservedName(ValueError):
+    pass
+
+
 def create(
     conn: sqlite3.Connection, name: str, quota: int | None = None, concurrency: int | None = None
 ) -> dict:
     """Store a new key. Only this result holds the full key."""
+    # The log uses these labels. The admin API strips the name, so the check strips it too.
+    if (bare := name.strip()) == "playground" or bare.startswith("env:"):
+        raise ReservedName("The log uses this name. Use another name.")
     key = "psk_" + secrets.token_urlsafe(24)
     key_id = conn.execute(
         "INSERT INTO api_keys (name, prefix, hash, monthly_quota, max_concurrency, created_at)"

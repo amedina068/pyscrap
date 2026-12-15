@@ -1,9 +1,11 @@
+import logging
 import re
 
+import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
-from pyscrap import cli, cloudflare, db, fetch
+from pyscrap import cli, cloudflare, db, fetch, requestlog
 from pyscrap.app import create_app
 from pyscrap.config import settings
 
@@ -62,6 +64,36 @@ def test_shutdown_closes_the_browsers_then_the_database(monkeypatch):
     with TestClient(create_app()) as client:
         assert client.app.state.db.path.name == "pyscrap.db"
     assert calls == ["chromium", "camoufox", "db"]
+
+
+@pytest.mark.parametrize("secret", ["", " at http://u:p@h/?api_key=x"])
+def test_a_dead_browser_driver_still_drains_the_log(monkeypatch, caplog, secret):
+    calls = []
+
+    async def dead_driver():
+        raise RuntimeError(f"the handler is closed{secret}\nCall log: more")
+
+    async def close_camoufox():
+        calls.append("camoufox")
+
+    monkeypatch.setattr(fetch, "close_browser", dead_driver)
+    monkeypatch.setattr(cloudflare, "close", close_camoufox)
+    close_db = db.Database.close
+    monkeypatch.setattr(db.Database, "close", lambda self: (calls.append("db"), close_db(self)))
+    row = {"key_id": None, "key_label": "env:1", "url": "https://example.com/", "render_js": 1}
+    row |= {"transport": "chromium", "proxy_id": None, "status": 200, "kind": "ok"}
+    row |= {"duration_ms": 5, "bytes": 10, "error": None}
+    with caplog.at_level(logging.ERROR), TestClient(create_app()) as client:
+        client.portal.call(requestlog.put, row)
+    assert calls == ["camoufox", "db"]
+    conn = db.connect(settings().db_path)
+    assert conn.execute("SELECT COUNT(*) FROM request_log").fetchone()[0] == 1
+    conn.close()
+    [record] = [r for r in caplog.records if r.name == "pyscrap"]
+    message = record.getMessage()
+    assert message.startswith("shutdown: chromium close failed: the handler is closed")
+    assert "u:p" not in message and "api_key=x" not in message
+    assert record.exc_info is None
 
 
 async def test_fixtures_share_one_migrated_database(database, app_client):

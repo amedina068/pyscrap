@@ -51,3 +51,10 @@ def test_revoke_of_a_shared_prefix_revokes_no_key(conn, frozen_clock):
     with pytest.raises(keys.AmbiguousKey):
         keys.revoke(conn, "psk_same")
     assert [k["revoked_at"] for k in keys.list_keys(conn)] == [None, None]
+
+
+@pytest.mark.parametrize("name", ["playground", "env:1", " playground ", " env:1"])
+def test_create_refuses_a_name_that_the_log_uses(conn, name):
+    with pytest.raises(keys.ReservedName):
+        keys.create(conn, name)
+    assert keys.list_keys(conn) == []

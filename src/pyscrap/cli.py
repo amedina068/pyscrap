@@ -144,6 +144,10 @@ def boot_problem(config: Settings) -> dict[str, str] | None:
     return None
 
 
+# PLAN 4.4: an env key on a 0.0.0.0 bind needs this length, or serve prints a warning.
+MIN_PUBLIC_KEY_LEN = 24
+
+
 def serve(args: argparse.Namespace) -> int:
     import logging
 
@@ -151,6 +155,14 @@ def serve(args: argparse.Namespace) -> int:
     config = settings()
     if problem := boot_problem(config):
         return emit("serve", args.json, {}, [problem])
+    # PLAN 4.4: a warning, not a refusal, because an existing caller can use a short key.
+    weak = [f"env:{n}" for n, key in enumerate(config.api_keys, 1) if len(key) < MIN_PUBLIC_KEY_LEN]
+    if config.host == "0.0.0.0" and weak:
+        print(
+            "! pyscrap listens on 0.0.0.0, and these env keys have fewer than"
+            f" {MIN_PUBLIC_KEY_LEN} chars: {', '.join(weak)}. Use longer keys.",
+            file=sys.stderr,
+        )
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     # The access log is off because the query string holds the api_key.
@@ -302,7 +314,12 @@ def in_db(fn):
 
 
 def key_create(args: argparse.Namespace) -> int:
-    key, problem = in_db(lambda conn: keys.create(conn, args.name, args.quota, args.concurrency))
+    try:
+        key, problem = in_db(
+            lambda conn: keys.create(conn, args.name, args.quota, args.concurrency)
+        )
+    except keys.ReservedName as exc:
+        return emit(args.command, args.json, {}, [error("bad_input", str(exc))], 2)
     if problem:
         return emit(args.command, args.json, {}, [problem])
     print("Copy the key now. pyscrap shows it only one time.", file=sys.stderr)

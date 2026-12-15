@@ -7,7 +7,7 @@ A self-hosted scraper API that accepts the ScrapingBee HTML API contract, with b
 ```sh
 docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data --shm-size=1g ghcr.io/amedina068/pyscrap
 docker logs pyscrap 2>&1 | tail -2
-#   ✓ pyscrap is ready (5.0s)
+#   ✓ pyscrap is ready (3.1s)
 #   → Open http://localhost:8080/setup?token=... (valid for 1 hour, until you set a password)
 ```
 

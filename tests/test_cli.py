@@ -151,3 +151,10 @@ def test_serve_warns_about_a_short_env_key_on_a_public_bind(
     assert cli.main(["serve"]) == 0
     err = capsys.readouterr().err
     assert ("env:1" in err) is warned and "tiny-k3y" not in err and "env:2" not in err
+
+
+@pytest.mark.parametrize("name", ["playground", "env:1"])
+def test_key_create_refuses_a_name_that_the_log_uses(capsys, name):
+    code, out = run(capsys, "key:create", "--name", name)
+    assert code == 2 and out["errors"][0]["code"] == "bad_input"
+    assert run(capsys, "key:list")[1]["data"]["keys"] == []

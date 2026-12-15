@@ -310,7 +310,12 @@ def in_db(fn):
 
 
 def key_create(args: argparse.Namespace) -> int:
-    key, problem = in_db(lambda conn: keys.create(conn, args.name, args.quota, args.concurrency))
+    try:
+        key, problem = in_db(
+            lambda conn: keys.create(conn, args.name, args.quota, args.concurrency)
+        )
+    except keys.ReservedName as exc:
+        return emit(args.command, args.json, {}, [error("bad_input", str(exc))], 2)
     if problem:
         return emit(args.command, args.json, {}, [problem])
     print("Copy the key now. pyscrap shows it only one time.", file=sys.stderr)

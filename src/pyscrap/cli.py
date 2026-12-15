@@ -33,12 +33,6 @@ class _Parser(argparse.ArgumentParser):
         raise BadInput(message)
 
 
-def positive(value: str) -> int:
-    if not value.isdigit() or int(value) < 1:
-        raise argparse.ArgumentTypeError(f"{value} is not a number of 1 or more")
-    return int(value)
-
-
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="print one JSON object on stdout")
@@ -50,8 +44,8 @@ def _parser() -> argparse.ArgumentParser:
     doctor.add_argument("--fix", action="store_true", help="create the data dir and secrets")
     create = commands.add_parser("key:create", parents=[common], help="create an API key")
     create.add_argument("--name", required=True)
-    create.add_argument("--quota", type=positive, help="requests in one UTC month")
-    create.add_argument("--concurrency", type=positive, help="requests in flight at one time")
+    create.add_argument("--quota", type=int, help="requests in one UTC month")
+    create.add_argument("--concurrency", type=int, help="requests in flight at one time")
     commands.add_parser("key:list", parents=[common], help="list the API keys")
     revoke = commands.add_parser("key:revoke", parents=[common], help="revoke an API key")
     revoke.add_argument("ref", help="the id or the prefix of the key")
@@ -321,7 +315,7 @@ def key_create(args: argparse.Namespace) -> int:
         key, problem = in_db(
             lambda conn: keys.create(conn, args.name, args.quota, args.concurrency)
         )
-    except keys.ReservedName as exc:
+    except keys.KeyInputError as exc:
         return emit(args.command, args.json, {}, [error("bad_input", str(exc))], 2)
     if problem:
         return emit(args.command, args.json, {}, [problem])
@@ -329,11 +323,19 @@ def key_create(args: argparse.Namespace) -> int:
     return emit(args.command, args.json, key, [], text=key["key"])
 
 
+def _one_line(name: str) -> str:
+    """Escape each control or invisible character. An old name can hold one."""
+    return "".join(f"\\u{ord(char):04x}" if keys.hidden(char) else char for char in name)
+
+
 def key_list(args: argparse.Namespace) -> int:
     found, problem = in_db(keys.list_keys)
     if problem:
         return emit(args.command, args.json, {"keys": []}, [problem])
-    rows = [f"{k['id']} {k['prefix']} {k['name']} revoked={k['revoked_at'] or 'no'}" for k in found]
+    rows = [
+        f"{k['id']} {k['prefix']} {_one_line(k['name'])} revoked={k['revoked_at'] or 'no'}"
+        for k in found
+    ]
     return emit(args.command, args.json, {"keys": found}, [], text="\n".join(rows))
 
 

@@ -197,8 +197,30 @@ def test_serve_warns_about_a_short_env_key_on_a_public_bind(
     assert ("env:1" in err) is warned and "tiny-k3y" not in err and "env:2" not in err
 
 
-@pytest.mark.parametrize("name", ["playground", "env:1"])
-def test_key_create_refuses_a_name_that_the_log_uses(capsys, name):
+@pytest.mark.parametrize(
+    "name", ["playground", "env:1", "", "   ", "x" * 101, "Playground", "a\nb"]
+)
+def test_key_create_refuses_the_names_that_the_admin_api_refuses(capsys, name):
     code, out = run(capsys, "key:create", "--name", name)
     assert code == 2 and out["errors"][0]["code"] == "bad_input"
     assert run(capsys, "key:list")[1]["data"]["keys"] == []
+
+
+@pytest.mark.parametrize("flag", ["--quota", "--concurrency"])
+def test_key_create_refuses_a_too_large_limit_without_a_traceback(capsys, flag):
+    huge = "99999999999999999999999"
+    code, out = run(capsys, "key:create", "--name", "x", flag, huge)
+    assert (code, out["ok"], out["errors"][0]["code"]) == (2, False, "bad_input")
+    assert cli.main(["key:create", "--name", "x", flag, huge]) == 2
+    assert "Traceback" not in capsys.readouterr().err
+    assert run(capsys, "key:list")[1]["data"]["keys"] == []
+
+
+def test_key_list_prints_one_line_for_each_key(capsys):
+    run(capsys, "key:create", "--name", "a")
+    conn = db.connect(settings().db_path)
+    conn.execute("UPDATE api_keys SET name = ?", ("x\n99 psk_FAKE admin\u202e",))
+    conn.close()
+    assert cli.main(["key:list"]) == 0
+    [line] = capsys.readouterr().out.splitlines()
+    assert line.endswith(" x\\u000a99 psk_FAKE admin\\u202e revoked=no")

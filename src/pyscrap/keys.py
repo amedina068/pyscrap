@@ -6,9 +6,11 @@ The database stores the sha256 of a key and its first 8 chars, never the key.
 import hashlib
 import secrets
 import sqlite3
+import unicodedata
 from dataclasses import dataclass
 
 from . import clock
+from .admin.auth import MAX_INT
 
 # The hash is not in this list, so no caller can show it.
 COLUMNS = "id, name, prefix, monthly_quota, max_concurrency, created_at, revoked_at, last_used_at"
@@ -33,17 +35,45 @@ def rows(conn: sqlite3.Connection, sql: str, args: tuple = ()) -> list[dict]:
     return [dict(zip(names, row, strict=True)) for row in cursor]
 
 
-class ReservedName(ValueError):
-    pass
+class KeyInputError(ValueError):
+    """A bad name or limit. The text is for the user, and `field` names the input."""
+
+    def __init__(self, message: str, field: str) -> None:
+        super().__init__(message)
+        self.field = field
+
+
+BAD_NUMBER = "Use a whole number above 0, or leave it empty."
+# Control, format (bidi and zero-width), line and paragraph separators, and surrogates.
+HIDDEN = {"Cc", "Cf", "Zl", "Zp", "Cs"}
+
+
+def hidden(char: str) -> bool:
+    return unicodedata.category(char) in HIDDEN
+
+
+def _check(name: str, limits: dict[str, int | None]) -> None:
+    if not name:
+        raise KeyInputError("Type a name.", "name")
+    if len(name) > 100:
+        raise KeyInputError("Use 100 characters or fewer.", "name")
+    if any(hidden(char) for char in name):
+        raise KeyInputError("Remove the control and invisible characters from the name.", "name")
+    # The log uses these labels. NFKC and casefold also catch look-alike names.
+    folded = unicodedata.normalize("NFKC", name).casefold()
+    if folded == "playground" or folded.startswith("env:"):
+        raise KeyInputError("The log uses this name. Use another name.", "name")
+    for field, value in limits.items():
+        if value is not None and not 1 <= value <= MAX_INT:
+            raise KeyInputError(BAD_NUMBER, field)
 
 
 def create(
     conn: sqlite3.Connection, name: str, quota: int | None = None, concurrency: int | None = None
 ) -> dict:
-    """Store a new key. Only this result holds the full key."""
-    # The log uses these labels. The admin API strips the name, so the check strips it too.
-    if (bare := name.strip()) == "playground" or bare.startswith("env:"):
-        raise ReservedName("The log uses this name. Use another name.")
+    """Check the input, then store a new key. Only this result holds the full key."""
+    name = name.strip()
+    _check(name, {"monthly_quota": quota, "max_concurrency": concurrency})
     key = "psk_" + secrets.token_urlsafe(24)
     key_id = conn.execute(
         "INSERT INTO api_keys (name, prefix, hash, monthly_quota, max_concurrency, created_at)"

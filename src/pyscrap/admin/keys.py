@@ -1,7 +1,10 @@
 """The keys API: list, create, and revoke."""
 
+from typing import Annotated
+
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
+from pydantic_core import PydanticCustomError
 
 from .. import clock, keys
 from . import auth
@@ -14,11 +17,21 @@ LIST = (
 )
 
 
+def _number(value: object, handler: ValidatorFunctionWrapHandler) -> int | None:
+    # keys.create checks the range. Here, a value that is not an int gets the same text.
+    try:
+        return handler(value)
+    except ValidationError:
+        raise PydanticCustomError("number", keys.BAD_NUMBER) from None
+
+
+Number = Annotated[int | None, WrapValidator(_number)]
+
+
 class NewKey(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
-    name: str = Field(min_length=1, max_length=100)
-    monthly_quota: int | None = Field(None, ge=1, le=auth.MAX_INT)
-    max_concurrency: int | None = Field(None, ge=1, le=auth.MAX_INT)
+    name: str
+    monthly_quota: Number = None
+    max_concurrency: Number = None
 
 
 @router.get("/keys")
@@ -34,8 +47,8 @@ async def create_key(body: NewKey, request: Request) -> dict:
         return await request.app.state.db.write(
             lambda conn: keys.create(conn, body.name, body.monthly_quota, body.max_concurrency)
         )
-    except keys.ReservedName as exc:
-        raise HTTPException(422, auth.problem(str(exc), "name")) from None
+    except keys.KeyInputError as exc:
+        raise HTTPException(422, auth.problem(str(exc), exc.field)) from None
 
 
 @router.post("/keys/{key_id}/revoke", status_code=204)

@@ -22,10 +22,16 @@ CREDENTIALS = "SELECT (SELECT password_hash FROM owner), (SELECT value FROM sett
 MIN_PASSWORD = 12
 MAX_PASSWORD = 1024
 PASSWORD_LENGTH = f"Use a password of {MIN_PASSWORD} to {MAX_PASSWORD} characters."
-INVALID_LINK = (
-    "This setup link is not valid or was already used."
-    " Restart the container or run pyscrap setup-url."
+BLANK_PASSWORD = "Use a password that has characters other than spaces."
+NEW_LINK = (
+    " Run pyscrap setup-url on the server."
+    " With Docker, the command is docker exec pyscrap pyscrap setup-url."
 )
+INVALID_LINK = (
+    "This setup link is not valid. A newer setup URL replaced it, the link was used,"
+    " or the link expired after 1 hour." + NEW_LINK
+)
+MISSING_LINK = "This instance has no owner. To set the password, open a setup link." + NEW_LINK
 
 
 def token_path(data_dir: Path) -> Path:
@@ -55,6 +61,20 @@ def token_ok(data_dir: Path, given: str) -> bool:
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False
     return clock.now() < expires_at and hmac.compare_digest(given.encode(), token)
+
+
+def token_problem(data_dir: Path, given: str) -> str | None:
+    """Return the message for a missing or bad token, or None for a good token."""
+    if not given:
+        return MISSING_LINK
+    return None if token_ok(data_dir, given) else INVALID_LINK
+
+
+def password_problem(password: str) -> str | None:
+    """Return the message for a password that setup must refuse, or None."""
+    if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
+        return PASSWORD_LENGTH
+    return None if password.strip() else BLANK_PASSWORD
 
 
 def remove_token(data_dir: Path) -> None:

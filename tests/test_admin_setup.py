@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from pyscrap import owner
+from pyscrap.admin.setup import OWNER_EXISTS
 from pyscrap.config import settings
 
 PASSWORD = "twelve chars"
@@ -43,10 +44,12 @@ def test_a_token_from_setup_url_in_a_second_process_works_at_once(app_client, tm
 def test_an_expired_old_or_empty_token_is_refused(app_client, frozen_clock):
     old = new_token()
     token = new_token()
-    for given in (old, "", token[:-1]):
+    for given in (old, token[:-1]):
         refused = post(app_client, given)
         assert refused.status_code == 403
         assert refused.json() == {"message": owner.INVALID_LINK, "field": "token"}
+    missing = post(app_client, "")
+    assert missing.json() == {"message": owner.MISSING_LINK, "field": "token"}
     frozen_clock.advance(hours=1)
     assert post(app_client, token).status_code == 403
     assert app_client.get("/admin/api/setup/status").json() == {"needs_setup": True}
@@ -58,20 +61,68 @@ def test_an_expired_old_or_empty_token_is_refused(app_client, frozen_clock):
 def test_the_token_stays_out_of_the_logs(app_client, caplog):
     caplog.set_level(logging.DEBUG)
     token = new_token()
+    assert app_client.get("/admin/api/setup/status", params={"token": token}).status_code == 200
     assert post(app_client, token).status_code == 204
-    assert token not in caplog.text
+    # The test client logs its own request URLs. Only the server logs count.
+    server_logs = [r.getMessage() for r in caplog.records if r.name != "httpx"]
+    assert not any(token in line for line in server_logs)
     assert not owner.token_path(settings().data_dir).exists()
     conn = sqlite3.connect(settings().db_path)
     assert conn.execute("SELECT count(*) FROM request_log").fetchone()[0] == 0
     conn.close()
 
 
-def test_a_password_under_12_chars_is_refused(app_client):
+def test_a_password_under_12_chars_is_refused_with_422(app_client):
     token = new_token()
     short = post(app_client, token, "x" * 11)
-    assert short.status_code == 400 and short.json()["field"] == "password"
-    assert post(app_client, token, "x" * 1025).json()["field"] == "password"
+    assert short.status_code == 422
+    assert short.json() == {"message": owner.PASSWORD_LENGTH, "field": "password"}
+    assert post(app_client, token, "x" * 1025).status_code == 422
     assert post(app_client, token, "x" * 12).status_code == 204
+
+
+@pytest.mark.parametrize("blank", [" " * 12, "\t \n" * 4, "\u3000" * 12])
+def test_a_password_of_only_white_space_is_refused(app_client, blank):
+    refused = post(app_client, new_token(), blank)
+    assert refused.status_code == 422
+    assert refused.json() == {"message": owner.BLANK_PASSWORD, "field": "password"}
+    assert app_client.get("/admin/api/setup/status").json() == {"needs_setup": True}
+
+
+def test_an_owner_with_a_blank_password_can_still_log_in(app_client):
+    conn = sqlite3.connect(settings().db_path)
+    with conn:
+        owner.create(conn, owner.hash_password(" " * 12))
+    conn.close()
+    login = app_client.post(
+        "/admin/api/login", json={"password": " " * 12}, headers={"origin": "http://testserver"}
+    )
+    assert login.status_code == 204
+
+
+def test_the_status_checks_the_token_before_the_form(app_client, frozen_clock):
+    def status(token: str) -> dict:
+        return app_client.get("/admin/api/setup/status", params={"token": token}).json()
+
+    url_a, url_b = new_token(), new_token()
+    invalid = {"needs_setup": True, "token_ok": False, "message": owner.INVALID_LINK}
+    assert status(url_a) == invalid
+    assert status(url_b) == {"needs_setup": True, "token_ok": True}
+    assert status("") == {**invalid, "message": owner.MISSING_LINK}
+    assert app_client.get("/admin/api/setup/status").json() == {"needs_setup": True}
+    frozen_clock.advance(hours=1)
+    assert status(url_b) == invalid
+    url_c = new_token()
+    assert post(app_client, url_c).status_code == 204
+    assert status(url_c) == {"needs_setup": False, "token_ok": False, "message": OWNER_EXISTS}
+
+
+def test_the_link_messages_name_the_command_for_a_new_link():
+    for message in (owner.INVALID_LINK, owner.MISSING_LINK):
+        assert "Run pyscrap setup-url on the server." in message
+        assert "docker exec pyscrap pyscrap setup-url" in message
+        assert "Restart the container" not in message
+    assert owner.INVALID_LINK.startswith("This setup link is not valid.")
 
 
 @pytest.mark.parametrize("origin", [None, "null", "https://example.com", "http://testserver:81"])

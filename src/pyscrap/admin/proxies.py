@@ -8,7 +8,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import asdict
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import clock, fetch, proxies
 from . import auth
@@ -16,13 +16,14 @@ from . import auth
 router = APIRouter()
 CHECK_TIMEOUT = 15.0
 AUTH_FAILED = "Proxy authentication failed"
-SAVE_CHECK = "UPDATE proxies SET last_check_at = ?, last_check_ok = ?, last_check_error = ?, last_exit_ip = ? WHERE id = ?"
+SAVE_CHECK = "UPDATE proxies SET last_check_at = ?, last_check_ok = ?, last_check_error = ?, last_exit_ip = ?, last_check_latency_ms = ? WHERE id = ?"
 
 
 class ProxyBody(BaseModel):
-    label: str = Field(min_length=1, max_length=100)
+    model_config = ConfigDict(str_strip_whitespace=True)
+    label: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f]+$")
     url: str | None = None  # An edit with no url keeps the URL.
-    country: str | None = None
+    country: str | None = Field(None, pattern=r"^[A-Za-z]{2}$")
     premium: bool = False
 
 
@@ -91,7 +92,7 @@ async def test(proxy_id: auth.Id, request: Request) -> dict:
     check_url = auth.config_of(request.app).proxy_check_url
     exit_ip, reason = await _check(fetch.Proxy(proxy_id, url), check_url)
     latency = round((time.monotonic() - started) * 1000)
-    values = (clock.iso(clock.now()), exit_ip is not None, reason, exit_ip, proxy_id)
+    values = (clock.iso(clock.now()), exit_ip is not None, reason, exit_ip, latency, proxy_id)
     await database.write(lambda conn: conn.execute(SAVE_CHECK, values))
     return {"ok": exit_ip is not None, "exit_ip": exit_ip, "latency_ms": latency, "reason": reason}
 

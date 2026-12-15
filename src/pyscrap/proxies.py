@@ -48,6 +48,7 @@ class ProxyRow:
     last_check_ok: bool | None
     last_check_error: str | None
     last_exit_ip: str | None
+    last_check_latency_ms: int | None
     created_at: str
     error: str | None = None  # UNREADABLE when the secret key cannot decrypt the URL.
 
@@ -164,7 +165,8 @@ async def list_proxies(database: Database) -> list[ProxyRow]:
 def _select_all(conn: sqlite3.Connection) -> list[tuple[bytes, dict]]:
     cursor = conn.execute(
         "SELECT url_encrypted, id, label, display, country, premium, enabled, last_check_at,"
-        " last_check_ok, last_check_error, last_exit_ip, created_at FROM proxies ORDER BY id"
+        " last_check_ok, last_check_error, last_exit_ip, last_check_latency_ms, created_at FROM proxies"
+        " ORDER BY id"
     )
     names = [column[0] for column in cursor.description][1:]
     out = []

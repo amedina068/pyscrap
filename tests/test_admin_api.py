@@ -181,6 +181,26 @@ def test_log_pages_have_no_duplicate_when_rows_arrive_and_filters_work(admin, mo
     assert (last["rows"], last["next_before"]) == ([], None)
 
 
+def test_a_combined_filter_walks_every_window_and_returns_each_match_once(admin):
+    hit = {**ROW, "key_label": "x", "status": 500, "kind": "target_error"}
+    rows = (
+        [(hit if n in (50, 150_050) else ROW)[c] for c in requestlog.COLUMNS]
+        for n in range(1, 250_001)
+    )
+    conn = db.connect(settings().db_path)
+    conn.execute("BEGIN")
+    conn.executemany(requestlog.INSERT, rows)
+    conn.execute("COMMIT")
+    found, params = [], {"label": "x", "errors": 1}
+    for _ in range(5):  # Three windows of 100,000 ids. The walk must end before five pages.
+        page = admin.get("/admin/api/log", params=params).json()
+        found += [r["id"] for r in page["rows"]]
+        if page["next_before"] is None:
+            break
+        params["before"] = page["next_before"]
+    assert (found, page["next_before"]) == ([150_050, 50], None)
+
+
 SEARCH = "SEARCH request_log USING INDEX "
 WINDOW = {"before": 101, "floor": 1}
 IN = " AND id>? AND id<?)"  # The scan stays in the id window.

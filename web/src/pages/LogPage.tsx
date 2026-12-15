@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { request } from '../api'
 import { Time } from '../components/Time'
 
@@ -27,6 +27,8 @@ function statusLabel({ status, kind }: Row) {
 export function LogPage() {
   const form = useRef<HTMLFormElement>(null)
   const [filters, setFilters] = useState(NONE)
+  const [paged, setPaged] = useState(false)
+  const end = useRef<HTMLParagraphElement>(null)
   const labels = useQuery({ queryKey: ['log-labels'], queryFn: () => request<string[]>('/log/labels') })
   const log = useInfiniteQuery({
     queryKey: ['log', filters],
@@ -38,12 +40,29 @@ export function LogPage() {
       return request<Page>(`/log?${query}`)
     },
     // A page can have fewer than 50 rows and still have a next page, so only next_before counts.
-    getNextPageParam: (last) => last.next_before ?? undefined,
+    // next_before must go down, or the search of empty windows below can never stop.
+    getNextPageParam: (last, _, param) =>
+      last.next_before && (!param || last.next_before < param) ? last.next_before : undefined,
+    // A refetch reads every loaded page again, and a sparse walk can hold many empty windows.
+    refetchOnWindowFocus: false,
+    staleTime: 60_000,
   })
   const rows = log.data?.pages.flatMap((page) => page.rows)
+  // A combined filter reads one id window for each page, so a page can be empty and not the end.
+  const searching = log.hasNextPage && log.data?.pages.at(-1)?.rows.length === 0 && !log.isError
+  const { fetchNextPage, isFetchingNextPage } = log
+  useEffect(() => {
+    if (searching && !isFetchingNextPage) fetchNextPage()
+  }, [searching, isFetchingNextPage, fetchNextPage])
+  // The Load more button goes away on the last page. Keep the keyboard focus in the list.
+  const ended = paged && !log.hasNextPage
+  useEffect(() => {
+    if (ended) end.current?.focus()
+  }, [ended])
   const clear = () => {
     form.current?.reset()
     setFilters(NONE)
+    setPaged(false)
     document.getElementById('log-label')?.focus()
   }
   return (
@@ -54,6 +73,7 @@ export function LogPage() {
         const data = new FormData(event.currentTarget)
         const [label, host] = ['label', 'host'].map((name) => String(data.get(name)).trim())
         setFilters({ label, host, errors: data.has('errors') })
+        setPaged(false)
       }}>
         <label htmlFor="log-label">Key</label>{' '}
         <select id="log-label" name="label">
@@ -67,7 +87,8 @@ export function LogPage() {
         <button type="button" onClick={clear}>Clear filters</button>
       </form>
       {log.error && <p role="alert">{log.error.message}</p>}
-      {rows?.length === 0 && (filters.label || filters.host || filters.errors
+      <p role="status">{searching ? 'Searching older requests…' : ''}</p>
+      {rows?.length === 0 && !log.hasNextPage && (filters.label || filters.host || filters.errors
         ? <p>No rows match these filters. <button type="button" onClick={clear}>Clear filters</button></p>
         : <p>No requests yet. Run a test in the Playground, or point your client at this URL:{' '}
           <code>{location.origin}/api/v1/</code></p>)}
@@ -93,9 +114,13 @@ export function LogPage() {
           </tbody>
         </table>
       )}
+      {ended && <p ref={end} tabIndex={-1}>End of the log.</p>}
       {log.hasNextPage && (
-        <button type="button" disabled={log.isFetchingNextPage} onClick={() => log.fetchNextPage()}>
-          {log.isFetchingNextPage ? 'Loading…' : 'Load more'}
+        <button type="button" disabled={isFetchingNextPage || searching} onClick={() => {
+          setPaged(true)
+          fetchNextPage()
+        }}>
+          {searching ? 'Searching…' : isFetchingNextPage ? 'Loading…' : 'Load more'}
         </button>
       )}
     </>

@@ -29,6 +29,7 @@ test('Load more follows next_before and appends the next page once', async () =>
   expect(rows[1].cells[5].textContent).toBe('Timed out <b>x</b>')
   expect(rows[0].querySelector('time')?.title).toBe('2026-12-14 09:30:00 UTC')
   expect(fetch.mock.calls.filter(([url]) => url.endsWith('before=8'))).toHaveLength(1)
+  expect(document.activeElement).toBe(screen.getByText('End of the log.'))
   expect(screen.getByRole('option', { name: 'playground' })).toBeTruthy()
 })
 
@@ -45,4 +46,25 @@ test('the filters show the no-match state, and Clear filters goes back', async (
   await screen.findByText(/No requests yet/)
   expect(screen.getByLabelText('Host')).toHaveProperty('value', '')
   expect(document.activeElement).toBe(screen.getByLabelText('Key'))
+})
+
+test('an empty window goes on to the next page by itself and says that it searches', async () => {
+  let release: (reply: Response) => void = () => {}
+  const fetch = serve({ '/log/labels': ['ci'], '/log?label=ci&errors=1': { rows: [], next_before: 900001 } })
+  const table = fetch.getMockImplementation()!
+  fetch.mockImplementation((url: string) => url.includes('before=900001')
+    ? new Promise<Response>((resolve) => { release = resolve }) : table(url))
+  renderWithClient(<LogPage />)
+  await screen.findByRole('option', { name: 'ci' })
+  fireEvent.change(screen.getByLabelText('Key'), { target: { value: 'ci' } })
+  fireEvent.click(screen.getByLabelText('Errors only'))
+  fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
+  await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Searching older requests…'))
+  expect(screen.queryByText(/No rows match/)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Searching…' })).toHaveProperty('disabled', true)
+  release(new Response(JSON.stringify({ rows: [at(5, { status: 500, kind: 'target_error' })], next_before: null })))
+  await screen.findByText('500 Internal Server Error')
+  expect(screen.getByRole('status').textContent).toBe('')
+  expect(screen.queryByText(/No rows match/)).toBeNull()
+  expect(fetch.mock.calls.filter(([url]) => url.includes('before='))).toHaveLength(1)
 })

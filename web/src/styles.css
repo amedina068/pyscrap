@@ -7,6 +7,7 @@
   --fg: light-dark(#1f2328, #e6edf3);
   --error: light-dark(#b42318, #ff7b72);
   --focus: light-dark(#1a56db, #8ab4f8);
+  --shade: light-dark(rgb(0 0 0 / 0.3), rgb(255 255 255 / 0.3));
   background: var(--bg);
   color: var(--fg);
 }
@@ -80,9 +81,16 @@ span[role="alert"] {
   border: 2px solid var(--error);
 }
 
-/* A wide table scrolls in this box, and the page does not scroll sideways. */
+/* A wide table scrolls in this box, and the page does not scroll sideways. A shade at a side of
+   the box shows that more of the table is on that side. The covers in the page color move with
+   the table and hide the shade at the start and at the end. */
 .table-scroll {
   overflow-x: auto;
+  background:
+    linear-gradient(to right, var(--bg) 30%, transparent) left / 2rem 100% no-repeat local,
+    linear-gradient(to left, var(--bg) 30%, transparent) right / 2rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--shade), transparent) left / 0.75rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--shade), transparent) right / 0.75rem 100% no-repeat scroll;
 }
 
 /* A long word breaks, but a cell keeps a minimum width, so short words stay whole. */
@@ -118,6 +126,11 @@ td button {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+/* In a table row, the buttons stay on one line. The table scrolls instead. */
+td .actions {
+  flex-wrap: nowrap;
 }
 
 dialog {

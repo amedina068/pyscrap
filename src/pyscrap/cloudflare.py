@@ -161,9 +161,7 @@ async def browse(
 
     async with _slots:
         browser = await fetch.ready(deadline, CHALLENGE, _get_browser)
-        extra = {"extra_http_headers": headers or None}
-        if proxy:
-            extra |= {"proxy": proxy.playwright(), "service_workers": "block"}
+        extra = {"proxy": proxy.playwright(), "service_workers": "block"} if proxy else {}
         try:
             page = await within(deadline, CHALLENGE, browser.new_page, **extra)
         except FetchError:
@@ -173,8 +171,12 @@ async def browse(
         context = page.context
         try:
             # The challenge loads its own scripts and styles, so resources
-            # are blocked only after the challenge is gone.
-            await context.route("**/*", lambda route: _guard_route(route, False, proxy))
+            # are blocked only after the challenge is gone. While the
+            # dom.serviceWorkers.enabled pref is off, Camoufox does not call
+            # these routes, so it sends no forwarded header.
+            await context.route(
+                "**/*", lambda route: _guard_route(route, False, proxy, headers, url)
+            )
             cleared = False
             try:
                 response = await page.goto(
@@ -184,7 +186,9 @@ async def browse(
                 cleared = True
                 if block_resources:
                     await context.unroute("**/*")
-                    await context.route("**/*", lambda route: _guard_route(route, True, proxy))
+                    await context.route(
+                        "**/*", lambda route: _guard_route(route, True, proxy, headers, url)
+                    )
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _content(page)
                 user_agent = await _evaluate(page, "navigator.userAgent")
@@ -246,6 +250,10 @@ def _looks_like_challenge(html: str) -> bool:
     return any(marker in html[:50000] for marker in MARKERS)
 
 
+def _is_cloudflare(name: str) -> bool:
+    return name in ("cf_clearance", "__cf_bm") or name.startswith("cf_chl_")
+
+
 async def _keep_cookies(context, url: str, user_agent: str, exit_id: str) -> None:
     cookies = await context.cookies(url)
     clearance = next((c for c in cookies if c["name"] == "cf_clearance"), None)
@@ -259,7 +267,8 @@ async def _keep_cookies(context, url: str, user_agent: str, exit_id: str) -> Non
     _clearances.append(
         Clearance(
             domain=clearance["domain"],
-            cookies={c["name"]: c["value"] for c in cookies},
+            # Only the Cloudflare cookies. A target session cookie must not go to other keys.
+            cookies={c["name"]: c["value"] for c in cookies if _is_cloudflare(c["name"])},
             user_agent=user_agent,
             expires=expires - 60,
             proxy=exit_id,

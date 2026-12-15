@@ -53,6 +53,7 @@ A client of the ScrapingBee HTML API changes only the base URL and the key. The 
 - A flag with no value or an empty value gets its default. A flag is false for `0`, `false`, `no` and `off`. Every other value counts as true, for example `render_js=maybe`.
 - An ignored param has no effect, so the page can differ from the ScrapingBee page.
 - `render_js` and `block_resources` are on by default, as in ScrapingBee.
+- `forward_headers` sends the `Spb-` headers only to the host of `url`. With `render_js=true`, if that host redirects to another host, Chromium also sends the headers to the other host. To forward a credential, use `render_js=false`. When Camoufox opens a Cloudflare challenge, it sends no forwarded header, and `block_resources` has no effect.
 - `wait` and `timeout` are in milliseconds. pyscrap uses a `wait` of 35000 at most.
 - The key can also come in an `Authorization: Bearer <key>` header. The `api_key` param wins.
 

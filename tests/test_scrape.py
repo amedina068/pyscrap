@@ -1,4 +1,5 @@
 import pytest
+from conftest import TEST_KEY
 from fastapi.testclient import TestClient
 
 from pyscrap import static_files
@@ -52,3 +53,12 @@ def test_every_response_has_the_sandbox_headers(target, params, status):
     assert response.status_code == status
     assert response.headers["content-security-policy"] == "sandbox"
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_a_non_ascii_url_gives_an_ascii_resolved_url(target):
+    params = {"api_key": TEST_KEY, "url": f"{target.url}/wiki/日本?q=a%20b", "render_js": "false"}
+    with TestClient(create_app()) as client:
+        response = client.get("/api/v1/", params=params)
+    assert response.status_code == 404  # The fixture has no /wiki page.
+    resolved = f"{target.url}/wiki/%E6%97%A5%E6%9C%AC?q=a%20b"
+    assert response.headers["Spb-resolved-url"] == resolved

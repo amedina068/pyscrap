@@ -4,6 +4,7 @@ It is a real HTTP server on 127.0.0.1 in a thread, so curl_cffi and the
 browsers can reach it. The tests run with allow_private=True.
 """
 
+import html
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,7 +39,7 @@ BINARY = bytes(range(256))
 
 
 class TargetServer:
-    """Serves /html, /slow, /hold, /status/<n>, /binary, /redirect, and /challenge."""
+    """Serves /html, /slow, /hold, /status/<n>, /binary, /redirect, /embed, and /challenge."""
 
     def __init__(self) -> None:
         self.hold = threading.Event()
@@ -81,6 +82,11 @@ class TargetServer:
                     self._send(200, BINARY, "application/octet-stream")
                 elif parts.path == "/redirect":
                     self._send(302, b"", "text/plain", {"Location": query.get("to", ["/html"])[0]})
+                elif parts.path == "/embed":
+                    # A page that loads a script from the URL in `src`.
+                    src = html.escape(query.get("src", [""])[0])
+                    page = f'<!doctype html><script src="{src}"></script>'.encode()
+                    self._send(200, page, "text/html; charset=utf-8")
                 elif parts.path == "/challenge":
                     headers = {"Server": "cloudflare", "cf-mitigated": "challenge"}
                     self._send(403, CHALLENGE, "text/html; charset=UTF-8", headers)

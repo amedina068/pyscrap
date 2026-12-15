@@ -7,7 +7,7 @@ from conftest import TEST_KEY
 from fastapi.testclient import TestClient
 from fixtures.target import TargetServer
 
-from pyscrap import cloudflare
+from pyscrap import cloudflare, fetch
 from pyscrap.app import create_app
 
 FORWARDED = {"Spb-Authorization": "Bearer secret", "Spb-X-Trace": "t1"}
@@ -42,6 +42,20 @@ def test_a_redirect_to_another_host_drops_the_forwarded_headers(target, other):
     assert (first["authorization"], last["x-trace"]) == ("Bearer secret", "t1")
     [hop] = sent(other, "/redirect")
     assert "authorization" not in hop and "x-trace" not in hop
+
+
+@pytest.mark.parametrize(
+    "url, same",
+    [
+        ("https://Example.com/a", True),
+        ("https://example.com:443/b", True),
+        ("http://example.com:443/", False),
+        ("https://example.com:8443/", False),
+        ("https://other.example.com/", False),
+    ],
+)
+def test_the_headers_stay_on_the_scheme_host_and_port_of_the_target(url, same):
+    assert fetch.same_origin(url, "https://example.com/") is same
 
 
 @pytest.mark.browser

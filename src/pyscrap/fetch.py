@@ -186,8 +186,8 @@ async def fetch_http(
             try:
                 response = await session.get(
                     current,
-                    # The forwarded headers are for the target host. Another host gets none.
-                    headers=headers if same_host(current, url) else {},
+                    # The forwarded headers are for the target origin. Another origin gets none.
+                    headers=headers if same_origin(current, url) else {},
                     timeout=left,
                     allow_redirects=False,
                     proxy=proxy.url if proxy else None,
@@ -226,11 +226,11 @@ def _pin(url: str, addresses: list[str]) -> dict:
     return {CurlOpt.RESOLVE: [f"{host}:{port}:{ips}"]}
 
 
-def same_host(url: str, target: str) -> bool:
-    """Return True when both URLs have the same host name and port. Case does not count."""
+def same_origin(url: str, target: str) -> bool:
+    """Return True when both URLs have the same scheme, host name and port. Case does not count."""
     a, b = urlsplit(url), urlsplit(target)
     port_a, port_b = (p.port or {"http": 80, "https": 443}.get(p.scheme) for p in (a, b))
-    return a.hostname == b.hostname and port_a == port_b
+    return (a.scheme, a.hostname, port_a) == (b.scheme, b.hostname, port_b)
 
 
 def is_text(content_type: str) -> bool:
@@ -353,7 +353,7 @@ async def _guard_route(
     headers: dict[str, str] | None = None,
     target: str = "",
 ) -> None:
-    """Block a private host. Add the forwarded `headers` only to a request for the `target` host."""
+    """Block a private host. Add the forwarded `headers` only to a request for the `target` origin."""
     request = route.request
     if block_resources and request.resource_type in BLOCKED_TYPES:
         await route.abort()
@@ -367,7 +367,7 @@ async def _guard_route(
     except (ForbiddenTarget, FetchError):
         await route.abort()
         return
-    if headers and same_host(request.url, target):
+    if headers and same_origin(request.url, target):
         await route.continue_(headers={**request.headers, **headers})
         return
     await route.continue_()

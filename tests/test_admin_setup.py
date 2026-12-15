@@ -81,23 +81,32 @@ def test_a_password_under_12_chars_is_refused_with_422(app_client):
     assert post(app_client, token, "x" * 12).status_code == 204
 
 
-@pytest.mark.parametrize("blank", [" " * 12, "\t \n" * 4, "\u3000" * 12])
-def test_a_password_of_only_white_space_is_refused(app_client, blank):
+# Zero-width space, bidi mark, BOM, soft hyphen and no-break space (Cf, Cc and Zs).
+INVISIBLE = ["\u200b" * 12, "\u200e\u202e\u2066" * 4, "\ufeff\u00ad\u00a0 \x00\x7f" * 2]
+
+
+@pytest.mark.parametrize("blank", [" " * 12, "\t \n" * 4, "\u3000" * 12, *INVISIBLE])
+def test_a_password_of_only_white_space_or_invisible_characters_is_refused(app_client, blank):
     refused = post(app_client, new_token(), blank)
     assert refused.status_code == 422
     assert refused.json() == {"message": owner.BLANK_PASSWORD, "field": "password"}
     assert app_client.get("/admin/api/setup/status").json() == {"needs_setup": True}
 
 
-def test_an_owner_with_a_blank_password_can_still_log_in(app_client):
+@pytest.mark.parametrize("blank", [" " * 12, "\u200b" * 12])
+def test_an_owner_with_a_blank_password_can_still_log_in(app_client, blank):
     conn = sqlite3.connect(settings().db_path)
     with conn:
-        owner.create(conn, owner.hash_password(" " * 12))
+        owner.create(conn, owner.hash_password(blank))
     conn.close()
     login = app_client.post(
-        "/admin/api/login", json={"password": " " * 12}, headers={"origin": "http://testserver"}
+        "/admin/api/login", json={"password": blank}, headers={"origin": "http://testserver"}
     )
     assert login.status_code == 204
+
+
+def test_a_password_with_one_visible_character_among_invisible_ones_is_accepted(app_client):
+    assert post(app_client, new_token(), "\u200b" * 11 + "a").status_code == 204
 
 
 def test_the_status_checks_the_token_before_the_form(app_client, frozen_clock):

@@ -14,7 +14,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import clock
+from . import clock, keys
 from .config import Settings
 
 TOKEN_LIFE = timedelta(hours=1)
@@ -74,7 +74,9 @@ def password_problem(password: str) -> str | None:
     """Return the message for a password that setup must refuse, or None."""
     if not MIN_PASSWORD <= len(password) <= MAX_PASSWORD:
         return PASSWORD_LENGTH
-    return None if password.strip() else BLANK_PASSWORD
+    if all(char.isspace() or keys.hidden(char) for char in password):
+        return BLANK_PASSWORD  # Only white space, or characters that nobody can see.
+    return None
 
 
 def remove_token(data_dir: Path) -> None:

@@ -29,6 +29,9 @@ MB = 1024 * 1024
 MAX_BODY_BYTES = 50 * MB
 # ScrapingBee blocks these resource types when block_resources is true (its default).
 BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
+# Routing and framing headers. A forward does not copy them, and neither does a Proxy-* name.
+NOT_FORWARDED = {"host", "content-length", "transfer-encoding", "connection", "keep-alive", "te"}
+NOT_FORWARDED |= {"trailer", "upgrade"}
 
 
 # The outcome kinds. FetchError.kind and request_log.kind use the same words.
@@ -157,9 +160,21 @@ async def wait_turn(host: str) -> None:
         _host_last[host] = time.monotonic()
 
 
+def forwardable(name: str) -> bool:
+    """Return False for a routing or framing header, which a forward must not copy."""
+    name = name.lower()
+    return name not in NOT_FORWARDED and not name.startswith(("proxy-", ":"))
+
+
 # --- Plain HTTP ---------------------------------------------------------------
 
 _http_slots: asyncio.Semaphore | None = None
+
+
+def http_slots() -> asyncio.Semaphore:
+    global _http_slots
+    _http_slots = _http_slots or asyncio.Semaphore(settings().http_concurrency)
+    return _http_slots
 
 
 async def fetch_http(
@@ -170,34 +185,13 @@ async def fetch_http(
     impersonate: str = "chrome",
     proxy: Proxy | None = None,
 ) -> Result:
-    global _http_slots
-    _http_slots = _http_slots or asyncio.Semaphore(settings().http_concurrency)
-
     deadline = time.monotonic() + timeout  # One deadline for all the redirects.
-    async with _http_slots, AsyncSession(impersonate=impersonate, cookies=cookies) as session:
+    async with http_slots(), AsyncSession(impersonate=impersonate, cookies=cookies) as session:
         current = url
         for _ in range(MAX_REDIRECTS + 1):
-            addresses = await check_target(current, proxy)
-            # With a proxy, the proxy resolves the name, so there is no pin.
-            pin = _pin(current, [] if proxy else addresses)
-            # curl stops a body past the cap, also a chunked body with no Content-Length.
-            session.curl_options = {**pin, CurlOpt.MAXFILESIZE_LARGE: MAX_BODY_BYTES}
-            left = ms_left(deadline) / 1000  # Before the try, so it stays a timeout.
-            try:
-                response = await session.get(
-                    current,
-                    # The forwarded headers are for the target origin. Another origin gets none.
-                    headers=headers if same_origin(current, url) else {},
-                    timeout=left,
-                    allow_redirects=False,
-                    proxy=proxy.url if proxy else None,
-                )
-            except Exception as exc:  # curl_cffi raises one class per curl error
-                if getattr(exc, "code", None) == CurlECode.FILESIZE_EXCEEDED:
-                    message = f"the target sent more than {MAX_BODY_BYTES // MB} MB"
-                    raise FetchError(message) from exc
-                raise wrap_error(exc, proxy=proxy) from exc
-
+            # The forwarded headers are for the target origin. Another origin gets none.
+            sent = headers if same_origin(current, url) else {}
+            response = await _send(session, current, sent, deadline, proxy)
             location = response.headers.get("location")
             if response.status_code in (301, 302, 303, 307, 308) and location:
                 current = urljoin(current, location)
@@ -213,6 +207,31 @@ async def fetch_http(
                 headers=dict(response.headers),
             )
         raise FetchError(f"more than {MAX_REDIRECTS} redirects")
+
+
+async def _send(session, url, headers, deadline, proxy, method="GET", data=None):
+    """Send one request with no redirect. curl connects only to the address that the guard checked."""
+    addresses = await check_target(url, proxy)
+    # With a proxy, the proxy resolves the name, so there is no pin.
+    pin = _pin(url, [] if proxy else addresses)
+    # curl stops a body past the cap, also a chunked body with no Content-Length.
+    session.curl_options = {**pin, CurlOpt.MAXFILESIZE_LARGE: MAX_BODY_BYTES}
+    left = ms_left(deadline) / 1000  # Before the try, so it stays a timeout.
+    try:
+        return await session.request(
+            method,
+            url,
+            headers=headers,
+            data=data,
+            timeout=left,
+            allow_redirects=False,
+            proxy=proxy.url if proxy else None,
+        )
+    except Exception as exc:  # curl_cffi raises one class per curl error
+        if getattr(exc, "code", None) == CurlECode.FILESIZE_EXCEEDED:
+            message = f"the target sent more than {MAX_BODY_BYTES // MB} MB"
+            raise FetchError(message) from exc
+        raise wrap_error(exc, proxy=proxy) from exc
 
 
 def _pin(url: str, addresses: list[str]) -> dict:
@@ -311,9 +330,13 @@ async def fetch_browser(
             raise
         except Exception as exc:  # A proxy error text can hold the proxy password.
             raise wrap_error(exc, proxy=proxy) from exc
+        failed: list[FetchError] = []
         try:
             await context.route(
-                "**/*", lambda r: _guard_route(r, block_resources, proxy, headers, url)
+                "**/*",
+                lambda r: _guard_route(
+                    r, block_resources, proxy, headers, url, deadline=deadline, failed=failed
+                ),
             )
             await context.route_web_socket("**/*", lambda ws: guard_web_socket(ws, proxy))
             try:
@@ -324,6 +347,8 @@ async def fetch_browser(
             except FetchError:
                 raise
             except Exception as exc:
+                if failed:  # A curl error of the page has the better message and kind.
+                    raise failed[0] from exc
                 raise wrap_error(exc, proxy=proxy) from exc
 
             return Result(
@@ -352,8 +377,14 @@ async def _guard_route(
     proxy: Proxy | None = None,
     headers: dict[str, str] | None = None,
     target: str = "",
+    deadline: float | None = None,
+    failed: list[FetchError] | None = None,
 ) -> None:
-    """Block a private host. Add the forwarded `headers` only to a request for the `target` origin."""
+    """Block a private host. Add the forwarded `headers` only to a request for the `target` origin.
+
+    With a `deadline`, curl sends a request that gets the headers. Chromium keeps the headers
+    of a continued route on a redirect, so the route cannot add them. The errors go to `failed`.
+    """
     request = route.request
     if block_resources and request.resource_type in BLOCKED_TYPES:
         await route.abort()
@@ -368,9 +399,47 @@ async def _guard_route(
         await route.abort()
         return
     if headers and same_origin(request.url, target):
-        await route.continue_(headers={**request.headers, **headers})
+        if deadline is None:
+            await route.continue_(headers={**request.headers, **headers})
+            return
+        try:
+            await _curl_route(route, headers, deadline, proxy)
+        except (ForbiddenTarget, FetchError) as exc:
+            if failed is not None and request.is_navigation_request():
+                failed.append(exc)
+            await route.abort()
         return
     await route.continue_()
+
+
+# curl decodes the body and sets these headers itself.
+CURL_SETS = {"accept-encoding", "content-encoding", "content-length", "set-cookie"}
+
+
+async def _curl_route(
+    route: Route, headers: dict[str, str], deadline: float, proxy: Proxy | None
+) -> None:
+    """Send the request of `route` with curl and the forwarded `headers`. Fulfill the route.
+
+    Chromium follows a redirect in the answer outside the route and through the egress proxy.
+    The next hop gets no forwarded header. curl has the guard, the body cap, and the deadline.
+    """
+    request = route.request
+    sent = {k: v for k, v in (await request.all_headers()).items() if forwardable(k)}
+    sent = {k: v for k, v in sent.items() if k not in CURL_SETS}
+    # A forwarded cookie goes with the cookies of the browser.
+    cookie = "; ".join(c for c in (sent.get("cookie"), headers.get("cookie")) if c)
+    sent = {**sent, **headers, **({"cookie": cookie} if cookie else {})}
+    async with http_slots(), AsyncSession(impersonate="chrome") as session:
+        data = request.post_data_buffer
+        response = await _send(session, request.url, sent, deadline, proxy, request.method, data)
+    answer = {
+        k: v for k, v in response.headers.items() if forwardable(k) and k.lower() not in CURL_SETS
+    }
+    # Playwright splits a Set-Cookie value on new lines.
+    if cookies := response.headers.get_list("set-cookie"):
+        answer["set-cookie"] = "\n".join(cookies)
+    await route.fulfill(status=response.status_code, headers=answer, body=response.content)
 
 
 async def guard_web_socket(ws: WebSocketRoute, proxy: Proxy | None = None) -> None:

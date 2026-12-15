@@ -153,13 +153,14 @@ async def scrape(request: Request) -> Response:
     except ParamError as exc:
         return error_response(400, str(exc))
 
-    # ScrapingBee forwards a header named Spb-X to the target as X.
+    # ScrapingBee forwards a header named Spb-X to the target as X. A routing or framing
+    # header, for example Host or Content-Length, is not forwarded.
     headers: dict[str, str] = {}
     if p.forward_headers:
         headers = {
             name[4:]: value
             for name, value in request.headers.items()
-            if name.lower().startswith("spb-")
+            if name.lower().startswith("spb-") and fetch.forwardable(name[4:])
         }
 
     # The slot comes after all validation. No await comes before the try.

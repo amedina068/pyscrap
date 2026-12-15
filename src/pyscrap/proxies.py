@@ -1,4 +1,4 @@
-"""The proxy pool. The proxies table holds each URL encrypted with Fernet (PLAN 4.6).
+"""The proxy pool. The proxies table holds each URL encrypted with Fernet.
 
 Only `display` (the URL with the password as ***) leaves this module. The decrypted
 URL goes only into the fetch.Proxy that the transports get.

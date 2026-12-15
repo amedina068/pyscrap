@@ -1,4 +1,4 @@
-"""The playground: one scrape from the admin session, with no API key (PLAN 4.5)."""
+"""The playground: one scrape from the admin session, with no API key."""
 
 import time
 

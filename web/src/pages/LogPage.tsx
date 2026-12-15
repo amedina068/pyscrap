@@ -16,7 +16,7 @@ const OK = 'light-dark(#116329, #3fb950)'
 const BAD = 'light-dark(#b42318, #ff7b72)'
 const NONE = { label: '', host: '', errors: false }
 
-/** The status label of PLAN 12.3. */
+/** The status label of a log row. */
 function statusLabel({ status, kind }: Row) {
   if (kind === 'timeout') return 'Timeout'
   if (kind === 'challenge') return 'Blocked'

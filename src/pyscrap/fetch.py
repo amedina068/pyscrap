@@ -31,7 +31,7 @@ MAX_BODY_BYTES = 50 * MB
 BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
 
 
-# The outcome kinds (PLAN 12.3). FetchError.kind and request_log.kind use the same words.
+# The outcome kinds. FetchError.kind and request_log.kind use the same words.
 OK, TARGET_ERROR, BLOCKED = "ok", "target_error", "blocked"
 TIMEOUT, CHALLENGE = "timeout", "challenge"
 # The pool cannot serve the scrape: no proxy matches, or a proxy cannot be decrypted.
@@ -87,7 +87,7 @@ async def check_target(url: str, proxy: Proxy | None) -> list[str]:
     """Run the guard. Return the checked addresses, or [] when the guard is off.
 
     A host with no address is a fetch error (500), so a proxy never resolves a name
-    that the guard did not check (B-002). A private address is a ForbiddenTarget (400).
+    that the guard did not check. A private address is a ForbiddenTarget (400).
     """
     await assert_public(url)
     if settings().allow_private:

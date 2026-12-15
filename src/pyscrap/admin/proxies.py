@@ -1,4 +1,4 @@
-"""The proxies API and the connection test (PLAN 4.6). Answers show `display`, never the URL."""
+"""The proxies API and the connection test. Answers show `display`, never the URL."""
 
 import ipaddress
 import json

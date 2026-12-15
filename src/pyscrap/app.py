@@ -173,7 +173,7 @@ async def scrape(request: Request) -> Response:
     finally:
         if key is not None:
             in_flight[key.id] -= 1
-            # PLAN 12.2: only a target answer counts. The write is awaited, not queued.
+            # Only a target answer counts. The write is awaited, not queued.
             if outcome is not None and outcome.answered:
                 try:
                     await db.add_usage(request.app.state.db, key.id)

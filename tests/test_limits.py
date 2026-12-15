@@ -62,7 +62,7 @@ def test_429_at_the_limit_and_no_slot_leaks(app_client, conn, target):
     key = keys.create(conn, "a", concurrency=1)["key"]
     url = f"{target.url}/hold"
     for bad_url, params in ((url, {"screenshot": "true"}), (url, {"extract_rules": "{"}), ("", {})):
-        assert scrape(app_client, key, bad_url, **params).status_code == 400  # B-005
+        assert scrape(app_client, key, bad_url, **params).status_code == 400
     for path, params in [
         ("/binary", {"extract_rules": '{"t": "h1"}'}),
         ("/status/404", {}),

@@ -1,4 +1,4 @@
-"""The transports send a request through a user proxy (PLAN 4.6)."""
+"""The transports send a request through a user proxy."""
 
 import socket
 import time
@@ -75,7 +75,7 @@ async def test_curl_sends_the_request_through_the_proxy(proxy, target, guarded):
 
 @pytest.mark.parametrize("with_proxy", [False, True])
 async def test_an_unknown_host_is_a_fetch_error(proxy, guarded, with_proxy):
-    # A 500, as in a browser. B-002: the proxy must not resolve a name that the guard did not check.
+    # A 500, as in a browser. The proxy must not resolve a name that the guard did not check.
     user_proxy = fetch.Proxy(1, proxy.url) if with_proxy else None
     with pytest.raises(fetch.FetchError) as error:
         await fetch.fetch_http("http://lan.example.com/", {}, 5, proxy=user_proxy)
@@ -84,7 +84,7 @@ async def test_an_unknown_host_is_a_fetch_error(proxy, guarded, with_proxy):
 
 @pytest.mark.parametrize("password, plain", [("pw-S3CRET", "pw-S3CRET"), ("p%40ss", "p@ss")])
 async def test_the_proxy_password_is_not_in_the_error(password, plain):
-    # B-003: curl puts a URL with an unknown scheme in its error text.
+    # curl puts a URL with an unknown scheme in its error text.
     bad = fetch.Proxy(1, f"socks9://user:{password}@127.0.0.1:1")
     with pytest.raises(fetch.FetchError) as error:
         await fetch.fetch_http("http://site.example.com/", {}, 5, proxy=bad)
@@ -97,7 +97,7 @@ async def test_the_proxy_password_is_not_in_the_error(password, plain):
 @pytest.mark.parametrize("name", ["chromium", "camoufox"])
 async def test_a_browser_sends_the_request_through_the_proxy(proxy, target, guarded, name):
     try:
-        # Launch first, so a cold launch under load does not use the deadline (T-083).
+        # Launch first, so a cold launch under load does not use the deadline.
         await (fetch if name == "chromium" else cloudflare)._get_browser()
         deadline = time.monotonic() + 20
         if name == "chromium":

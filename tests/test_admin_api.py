@@ -1,4 +1,4 @@
-"""The admin API: keys, proxies, log, and playground (PRD T-051 to T-054)."""
+"""The admin API: keys, proxies, log, and playground."""
 
 import hashlib
 import threading

@@ -1,4 +1,4 @@
-"""The keys API: list, create, and revoke (PRD T-051)."""
+"""The keys API: list, create, and revoke."""
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field

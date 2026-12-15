@@ -1,4 +1,4 @@
-"""The log API: keyset pages of request_log and the key labels (PLAN 4.2, 12.3)."""
+"""The log API: keyset pages of request_log and the key labels."""
 
 from fastapi import APIRouter, Query, Request
 

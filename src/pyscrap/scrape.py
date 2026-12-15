@@ -56,7 +56,7 @@ async def run_scrape(
 
     `database` holds the proxy pool. None means no pool, so the fetch is direct.
 
-    The finally queues one log row on every exit, also on a cancel (PLAN 12.2).
+    The finally queues one log row on every exit, also on a cancel.
     """
     started = time.monotonic()
     host = urlsplit(p.url).hostname or ""

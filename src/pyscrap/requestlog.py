@@ -26,7 +26,7 @@ COLUMNS = (
     "created_at, key_id, key_label, host, url, render_js, transport, proxy_id, status, kind,"
     " duration_ms, bytes, error"
 ).split(", ")
-# Stdlib SQLite has no DELETE ... LIMIT, so the purge deletes by id (PLAN 12.3).
+# Stdlib SQLite has no DELETE ... LIMIT, so the purge deletes by id.
 PURGE_CHUNK = 5000
 PURGE = (
     "DELETE FROM request_log WHERE id IN (SELECT id FROM request_log"

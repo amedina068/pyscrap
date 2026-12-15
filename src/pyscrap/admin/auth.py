@@ -17,7 +17,7 @@ SESSION_LIFE = timedelta(days=7)
 
 
 def problem(message: str, field: str = "") -> dict[str, str]:
-    """The body of every admin 4xx answer (PLAN 12.5)."""
+    """The body of every admin 4xx answer."""
     return {"message": message, "field": field}
 
 

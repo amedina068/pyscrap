@@ -1,4 +1,4 @@
-"""Hide secrets in a URL or an error text before the request log stores it (PLAN 4.2)."""
+"""Hide secrets in a URL or an error text before the request log stores it."""
 
 import re
 from urllib.parse import unquote_plus

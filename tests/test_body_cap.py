@@ -1,4 +1,4 @@
-"""The plain HTTP fetch stops a target body that is larger than MAX_BODY_BYTES (T-098)."""
+"""The plain HTTP fetch stops a target body that is larger than MAX_BODY_BYTES."""
 
 import gzip
 import select

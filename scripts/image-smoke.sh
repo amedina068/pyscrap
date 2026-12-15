@@ -27,7 +27,7 @@ cleanup() { docker rm -f -v "$NAME" >/dev/null 2>&1 || true; }
 compat() {
   docker build --platform linux/amd64 --target test -t pyscrap:smoke-test .
   docker run --rm --shm-size=1g pyscrap:smoke-test pytest -q -p no:cacheprovider tests/compat
-  # PLAN section 6: the browser tests run in the image. A missing browser fails, not skips.
+  # The browser tests run in the image. A missing browser fails, not skips.
   docker run --rm --shm-size=1g -e PYSCRAP_REQUIRE_BROWSERS=1 pyscrap:smoke-test \
     pytest -q -p no:cacheprovider -m browser tests
 }

@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-# This server does not support these ScrapingBee params (PLAN 4.9).
+# This server does not support these ScrapingBee params.
 UNSUPPORTED = (
     "screenshot",
     "screenshot_full_page",

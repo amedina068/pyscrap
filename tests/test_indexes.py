@@ -55,7 +55,7 @@ async def test_usage_upsert_counts_each_utc_month(conn, frozen_clock, tmp_path):
     assert rows == [("2026-12", 2), ("2027-01", 1)]
 
 
-# PLAN 12.3: stdlib SQLite has no DELETE ... LIMIT, so the purge deletes by id.
+# Stdlib SQLite has no DELETE ... LIMIT, so the purge deletes by id.
 PURGE = (
     "DELETE FROM request_log WHERE id IN (SELECT id FROM request_log"
     " WHERE created_at < ? ORDER BY created_at LIMIT 5000)"

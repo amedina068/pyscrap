@@ -1,4 +1,4 @@
-"""The proxy pool: validation, encryption, pick, and clearance drop (PLAN 4.3, 4.6)."""
+"""The proxy pool: validation, encryption, pick, and clearance drop."""
 
 import shutil
 import sqlite3

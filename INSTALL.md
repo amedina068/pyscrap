@@ -20,8 +20,8 @@ Do these steps in order. Each pyscrap command takes `--json` and prints one obje
    ```
 
 4. Poll `curl -fsS http://127.0.0.1:8080/health` every 2 s, for 60 s at most. If it fails, follow the `Fix:` line in `docker logs pyscrap`.
-5. Run `docker exec pyscrap pyscrap install --json`. If `data.status` is `needs_setup`, give `data.setup_url` to the human. The URL is valid for 1 hour. If you changed the host port in step 3, replace `:8080` in the URL with that port.
-6. If `data.status` is `exists`, an owner exists. Tell the human to log in at `http://localhost:<host port>`.
+5. Run `docker exec pyscrap pyscrap install --json`. If `data.status` is `needs_setup`, give `data.setup_url` to the human. The URL is valid for 1 hour. If you changed the host port in step 3, replace `:8080` in the URL with that port. Do not run `install` or `setup-url` again after you give the URL to the human. Each run makes a new setup URL, and the older setup URL stops working.
+6. If `data.status` is `exists`, an owner exists. Tell the human to log in at `http://localhost:<host port>/login`.
 7. Run `docker exec pyscrap pyscrap key:create --name <client name> --json`. The key is in `data.key`. If the human asks for limits, add `--quota N` or `--concurrency N`.
 8. Send a test request. The answer must be `200`. A `401` means that the key is wrong.
 

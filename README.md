@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/amedina068/pyscrap/actions/workflows/ci.yml/badge.svg)](https://github.com/amedina068/pyscrap/actions/workflows/ci.yml)
 
-A self-hosted scraper API that accepts the ScrapingBee HTML API contract, with best-effort browser challenge handling and an admin for keys, quotas and proxies.
+A self-hosted scraper API that accepts the ScrapingBee HTML API contract, with an admin for keys, quotas and proxies. It has best-effort browser challenge handling: if a site shows the Cloudflare "Just a moment..." page, pyscrap tries to pass it in a browser.
 
 ```sh
 docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data --shm-size=1g ghcr.io/amedina068/pyscrap
@@ -11,13 +11,13 @@ docker logs pyscrap 2>&1 | tail -2
 #   → Open http://localhost:8080/setup?token=... (valid for 1 hour, until you set a password)
 ```
 
-Open the setup URL, set a password of 12 or more characters, and create an API key on the Keys page. Then send a request:
+Open the setup URL. Set a password of 12 to 1024 characters that is not only spaces. Then create an API key on the Keys page. Send a request with the key:
 
 ```sh
 curl "http://localhost:8080/api/v1/?api_key=YOUR_API_KEY&url=https://example.com"
 ```
 
-Chromium needs more than the default 64 MB of `/dev/shm`, so keep `--shm-size=1g`. The image is for `linux/amd64` only. If you lose the setup URL, run `docker exec pyscrap pyscrap setup-url`. To install with an AI agent, give it [INSTALL.md](INSTALL.md).
+Chromium needs more than the default 64 MB of `/dev/shm`, so keep `--shm-size=1g`. The image is for `linux/amd64` only. If you lose the setup URL, run `docker exec pyscrap pyscrap setup-url`. While no owner exists, pyscrap makes a new setup URL at each start and for each `install`, `setup-url` or `owner:reset`. The new URL replaces the older one, so the older setup URL stops working. After the setup, log in at `http://localhost:8080/login`. To install with an AI agent, give it [INSTALL.md](INSTALL.md).
 
 pyscrap is not affiliated with ScrapingBee. pyscrap is compatible with the ScrapingBee HTML API for the parameters in the [Supported params](#supported-params) table.
 
@@ -47,26 +47,44 @@ A client of the ScrapingBee HTML API changes only the base URL and the key. The 
 |---|---|
 | `api_key`, `url`, `render_js`, `wait`, `wait_for`, `extract_rules`, `forward_headers`, `block_resources`, `timeout` | Supported |
 | `premium_proxy`, `country_code` | Select from the proxy pool. No effect when the pool is empty. |
-| `screenshot`, `screenshot_full_page`, `screenshot_selector`, `js_scenario`, `json_response`, `session_id`, `own_proxy`, `stealth_proxy`, `ai_query`, `ai_extract_rules` | 400 when present with a truthy value |
+| `screenshot`, `screenshot_full_page`, `screenshot_selector`, `js_scenario`, `json_response`, `session_id`, `own_proxy`, `stealth_proxy`, `ai_query`, `ai_extract_rules` | 400 when the value is not empty, `0`, `false`, `no` or `off` |
 | `cookies`, `device`, `window_width`, `window_height`, `block_ads`, `return_page_source`, `transparent_status_code`, `custom_google`, and any other param | Ignored. No error. |
 
 - A flag with no value or an empty value gets its default. A flag is false for `0`, `false`, `no` and `off`. Every other value counts as true, for example `render_js=maybe`.
 - An ignored param has no effect, so the page can differ from the ScrapingBee page.
 - `render_js` and `block_resources` are on by default, as in ScrapingBee.
-- `forward_headers` sends the `Spb-` headers only to the host of `url`. With `render_js=true`, if that host redirects to another host, Chromium also sends the headers to the other host. To forward a credential, use `render_js=false`. When Camoufox opens a Cloudflare challenge, it sends no forwarded header, and `block_resources` has no effect.
+- `forward_headers` sends the `Spb-` headers only to the scheme, host and port of `url`. pyscrap does not forward `Host`, `Content-Length`, the hop-by-hop headers, or `Proxy-*` headers. With `render_js=false`, a redirect hop to the same origin also gets the headers. With `render_js=true`, a redirect hop gets no forwarded header, also on the same host. With `render_js=true`, pyscrap sends each request to that origin with curl, so its TLS fingerprint is not the one of Chromium. When Camoufox opens a Cloudflare challenge, it sends no forwarded header, and `block_resources` has no effect.
 - `wait` and `timeout` are in milliseconds. pyscrap uses a `wait` of 35000 at most.
+- A `timeout` below 1000 is ignored, and the default timeout applies. This includes `0`, a negative value and a value that is not a number. pyscrap never waits longer than `PYSCRAP_TIMEOUT`.
+- A target answer has the header `Spb-resolved-url`, the final URL after the redirects. The header `Spb-initial-status-code` gives the status of the first answer, for example `302` for a redirect.
 - The key can also come in an `Authorization: Bearer <key>` header. The `api_key` param wins.
 
 ## Status codes
 
+Each error of pyscrap has the JSON body `{"message": "<text>"}` and the header `Spb-cost: 0`.
+
 | Status | Body or cause |
 |---|---|
 | The status of the target | The target answered. A 4xx or 5xx of the target passes through. |
-| 400 | A missing `url`, `extract_rules` that is not valid JSON, an unsupported param, a private target, or `No proxy matches premium_proxy=<v> country_code=<cc>` |
+| 400 | A missing `url`, `extract_rules` that is not valid JSON, an unsupported param, `the host <host> is not a public address`, `only http and https URLs are allowed: <url>`, `The URL has a backslash, a space or a control character. Percent-encode it`, another URL that is not valid (`The URL has no host`, a bad port or a bad host), `wait_for '<selector>' is not a valid selector`, or `No proxy matches premium_proxy=<v> country_code=<cc>` |
 | 400 after the target answered | An extract rule failed, or `extract_rules needs a text response, and the target sent binary data`. The request counts as usage. |
 | 401 | `Invalid api_key`, or `Monthly API calls limit reached: <quota>`. A 401 can mean that the key reached its quota. |
 | 429 | `Too many concurrent requests` |
-| 500 | `The target did not answer in <n> s`, `The Cloudflare challenge did not finish`, `Cannot decrypt this proxy. Add it again.`, or another fetch error |
+| 404, 405 | A path or a method under `/api/` that pyscrap does not have, for example `POST /api/v1/` |
+| 500 | `The target did not answer in <n> s`, `The target could not be read: <reason>`, `The Cloudflare challenge did not finish`, or `Cannot decrypt this proxy. Add it again.` |
+
+If the request went through a proxy from the pool, a timeout or a read error names the proxy, for example `The target did not answer in 5 s through the proxy <label>`.
+
+## Admin pages
+
+After the setup, open `http://localhost:8080/login` and log in with the owner password. The admin app has these pages:
+
+- **Keys**: create an API key, see its use this month, and revoke it. pyscrap shows a new key one time only.
+- **Playground**: run one scrape from the browser, with no API key. It takes the same params as `/api/v1/`. It does not count as usage, and the log shows the key `playground`. The page shows the status, the `Spb-` headers, the body (cut at 2 MB) and the same request as a `curl` command.
+- **Proxies**: add, test, edit, turn on or off, and delete the proxies of the pool.
+- **Log**: one row for each scrape that pyscrap started, newest first, 50 rows for each page. You can filter by key, by host and by errors only (status 400 or more). The log keeps each row for the days in `PYSCRAP_LOG_RETENTION_DAYS` (14 by default).
+
+"Log out on all devices" ends all the sessions of the owner. If you forget the password, read the [CLI](#cli) section.
 
 ## API keys and quotas
 
@@ -86,7 +104,7 @@ Add proxies on the Proxies page, with a country and a premium flag. pyscrap encr
 
 A proxy URL must start with `http://` or `https://`. A user name needs a password of 8 or more characters. The URL must not have a path, a query, or a fragment. SOCKS proxies are not supported. `own_proxy` is not supported, so add your proxy to the pool.
 
-pyscrap checks that the target name resolves to a public address. Without a proxy, a filter in pyscrap connects the browsers only to the checked address. A proxy from the pool replaces this filter, and the proxy resolves the name again. Thus split-horizon DNS and DNS rebinding are not covered through a proxy. A proxy inside a private network voids the guard for the names that it resolves.
+pyscrap checks that the target name resolves to a public address. Without a proxy, a filter in pyscrap connects the browsers only to the checked address. A proxy from the pool replaces this filter, and the proxy resolves the name again. Thus split-horizon DNS and DNS rebinding are not covered through a proxy. A proxy inside a private network voids the guard for the names that it resolves. Add only proxies that you trust and that cannot reach your private network.
 
 ## Run on a server
 
@@ -94,9 +112,10 @@ The quick start binds to `127.0.0.1`. Do not publish port 8080 to the internet, 
 
 1. Find the address of your reverse proxy, as the container sees it. For a proxy on the same host, this is usually the Docker gateway, for example `172.17.0.1`.
 2. Start the container with the quick start command plus `-e FORWARDED_ALLOW_IPS=<that address>`. Keep `--shm-size=1g`.
-3. Put an HTTPS reverse proxy (Caddy or nginx) in front of `127.0.0.1:8080`.
-4. Open the setup URL with your HTTPS host in place of `http://localhost:8080`.
-5. To stop the container, use `docker stop -t 30 pyscrap`. pyscrap needs up to 15 s to finish the open requests and write the log.
+3. Add `-e PYSCRAP_ALLOWED_HOSTS=<your domain>`, for example `scrape.example.com`. Without it, login and setup return 421.
+4. Put an HTTPS reverse proxy (Caddy or nginx) in front of `127.0.0.1:8080`.
+5. Open the setup URL with your HTTPS host in place of `http://localhost:8080`.
+6. To stop the container, use `docker stop -t 30 pyscrap`. pyscrap needs up to 15 s to finish the open requests and write the log.
 
 For nginx, use a server block like this one:
 
@@ -153,11 +172,15 @@ Run each command in the container with `docker exec pyscrap pyscrap <command>`. 
 
 `serve` (the default), `install`, `status`, `doctor [--fix]`, `setup-url`, `owner:reset`, `key:create`, `key:list`, `key:revoke <id or prefix>`.
 
-If you forget the password, run `pyscrap owner:reset`. It removes the owner, ends all sessions, and prints a new setup URL. The keys and the proxies stay.
+- `install` prints a new setup URL while no owner exists. When an owner exists, it prints the login URL.
+- `key:create` needs a name of 1 to 100 characters. `--quota` and `--concurrency` take a whole number of 1 or more.
+- `key:revoke` takes the id or the 8-character prefix that `key:list` shows. It refuses a full key with the error code `full_key`, and revokes nothing.
+
+If you forget the password, run `docker exec pyscrap pyscrap owner:reset`. It removes the owner, ends all sessions, and prints a new setup URL. The keys and the proxies stay.
 
 ## Upgrade
 
-Back up the volume first. Add the same `-e` options that you used before. pyscrap migrates the database when it starts, and an older version refuses a newer database.
+Back up the volume first. Add the same `-e` options that you used before. If you open pyscrap with a host name, add `-e PYSCRAP_ALLOWED_HOSTS=<that name>`. Without it, version 0.1.0 refuses login and setup with 421. pyscrap migrates the database when it starts, and an older version refuses a newer database.
 
 ```sh
 docker pull ghcr.io/amedina068/pyscrap

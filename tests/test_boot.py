@@ -1,6 +1,7 @@
 import logging
 import re
 
+import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 
@@ -65,11 +66,12 @@ def test_shutdown_closes_the_browsers_then_the_database(monkeypatch):
     assert calls == ["chromium", "camoufox", "db"]
 
 
-def test_a_dead_browser_driver_still_drains_the_log(monkeypatch, caplog):
+@pytest.mark.parametrize("secret", ["", " at http://u:p@h/?api_key=x"])
+def test_a_dead_browser_driver_still_drains_the_log(monkeypatch, caplog, secret):
     calls = []
 
     async def dead_driver():
-        raise RuntimeError("the handler is closed\nCall log: more")
+        raise RuntimeError(f"the handler is closed{secret}\nCall log: more")
 
     async def close_camoufox():
         calls.append("camoufox")
@@ -88,7 +90,9 @@ def test_a_dead_browser_driver_still_drains_the_log(monkeypatch, caplog):
     assert conn.execute("SELECT COUNT(*) FROM request_log").fetchone()[0] == 1
     conn.close()
     [record] = [r for r in caplog.records if r.name == "pyscrap"]
-    assert record.getMessage() == "shutdown: chromium close failed: the handler is closed"
+    message = record.getMessage()
+    assert message.startswith("shutdown: chromium close failed: the handler is closed")
+    assert "u:p" not in message and "api_key=x" not in message
     assert record.exc_info is None
 
 

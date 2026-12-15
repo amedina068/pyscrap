@@ -20,6 +20,7 @@ from . import cloudflare, config, db, fetch, keyfile, keys, requestlog, static_f
 from .admin import auth, routers
 from .config import Settings
 from .params import ParamError, parse_scrape_params
+from .redact import redact
 from .scrape import SANDBOX, error_response, run_scrape
 
 router = APIRouter()
@@ -57,7 +58,7 @@ async def lifespan(app: FastAPI):
             await step()
         except Exception as exc:
             reason = (str(exc) or type(exc).__name__).splitlines()[0]
-            log.error("shutdown: %s failed: %s", name, reason)
+            log.error("shutdown: %s failed: %s", name, redact(reason))
     app.state.db.close()
 
 

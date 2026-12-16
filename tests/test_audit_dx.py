@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import tomllib
 from pathlib import Path
 
@@ -137,3 +138,17 @@ def test_contributing_gives_the_fast_loop_the_secret_scan_and_the_dev_proxy_sett
     assert "uv run ruff check" in fast and '-m "not browser" -n auto' in fast
     assert "scripts/gitleaks.sh history" in text
     assert "PYSCRAP_API" in text and "PYSCRAP_API" in repo_text("web/vite.config.ts")
+
+
+def test_the_dockerfile_pins_the_camoufox_build_that_the_locked_package_pairs_with():
+    from camoufox.browser_pin import load_pin
+
+    text = repo_text("Dockerfile")
+    assert f"ARG CAMOUFOX_BUILD={load_pin().spec}\n" in text
+    assert re.search(r"ARG CAMOUFOX_SHA256=[0-9a-f]{64}\n", text)
+    assert '"sha256\\":\\"$CAMOUFOX_SHA256' in text
+
+
+def test_each_dependabot_entry_waits_7_days():
+    text = repo_text(".github/dependabot.yml")
+    assert text.count("cooldown: {default-days: 7}") == text.count("package-ecosystem:") == 4

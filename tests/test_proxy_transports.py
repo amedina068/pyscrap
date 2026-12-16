@@ -93,7 +93,7 @@ async def test_the_proxy_password_is_not_in_the_error(password, plain):
         await fetch.fetch_http("http://site.example.com/", {}, 5, proxy=bad)
     for text in (str(error.value), repr(bad)):
         assert password not in text and plain not in text
-    assert "socks9://user:***@127.0.0.1:1" in str(error.value)
+    assert "socks9://user:***@proxy" in str(error.value)  # No proxy host or port.
 
 
 @pytest.mark.browser

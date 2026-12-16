@@ -15,6 +15,7 @@ missing() {
 uv lock --check
 uv run ruff check
 uv run ruff format --check
+uv run mypy
 uv run pytest -q -m "not browser" -n auto
 
 # The admin web app. If node is missing, the Python gate still runs.

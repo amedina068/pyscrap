@@ -7,12 +7,8 @@ export const queryClient = new QueryClient({ defaultOptions: { queries: { retry:
 
 /** The one error shape of the admin API. Status 0 means that the server did not answer. */
 export class ApiError extends Error {
-  readonly status: number
-  readonly field: string
-  constructor(status: number, message: string, field = '') {
+  constructor(readonly status: number, message: string, readonly field = '') {
     super(message)
-    this.status = status
-    this.field = field
   }
 }
 
@@ -46,12 +42,9 @@ export async function request<T = void>(
     throw new ApiError(response.status, message, text(error, 'field') ?? '')
   }
   if (response.status === 204) return undefined as T
-  let data: unknown
-  try {
-    data = await response.json()
-  } catch {
+  const data: unknown = await response.json().catch(() => {
     throw new ApiError(response.status, 'The server answer is not valid JSON.')
-  }
+  })
   return data as T
 }
 

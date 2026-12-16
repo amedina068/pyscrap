@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query'
+import type { SetupStatus } from './api-types'
 import { navigate } from './useRoute'
 
 // The one query client. No automatic retry: a 401 must not repeat, and the boot page
@@ -56,7 +57,6 @@ function text(body: unknown, name: 'message' | 'field'): string | undefined {
 
 // The setup and login calls show their own 401 and 403, so they do not redirect.
 // With a token, the answer also says if the setup form can use it, and why not.
-export type SetupStatus = { needs_setup: boolean; token_ok?: boolean; message?: string }
 export const setupStatus = (token?: string) =>
   request<SetupStatus>(
     token === undefined ? '/setup/status' : `/setup/status?token=${encodeURIComponent(token)}`,

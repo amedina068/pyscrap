@@ -1,6 +1,6 @@
 """The keys API: list, create, and revoke."""
 
-from typing import Annotated
+from typing import Annotated, TypedDict
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
@@ -28,6 +28,25 @@ def _number(value: object, handler: ValidatorFunctionWrapHandler) -> int | None:
 Number = Annotated[int | None, WrapValidator(_number)]
 
 
+class KeyFields(TypedDict):
+    id: int
+    name: str
+    prefix: str
+    monthly_quota: int | None
+    max_concurrency: int | None
+    created_at: str
+    revoked_at: str | None
+    last_used_at: str | None
+
+
+class KeyRow(KeyFields):
+    used: int  # The usage of the current UTC month.
+
+
+class CreatedKey(KeyFields):
+    key: str
+
+
 class NewKey(BaseModel):
     name: str
     monthly_quota: Number = None
@@ -35,13 +54,13 @@ class NewKey(BaseModel):
 
 
 @router.get("/keys")
-async def list_keys(request: Request) -> list[dict]:
+async def list_keys(request: Request) -> list[KeyRow]:
     month = clock.month()
     return await request.app.state.db.read(lambda conn: keys.rows(conn, LIST, (month,)))
 
 
 @router.post("/keys", status_code=201)
-async def create_key(body: NewKey, request: Request) -> dict:
+async def create_key(body: NewKey, request: Request) -> CreatedKey:
     """Only this answer holds the full key."""
     try:
         return await request.app.state.db.write(

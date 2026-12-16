@@ -1,14 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { request, type ApiError } from '../api'
+import type { CreatedKey, KeyRow as Key } from '../api-types'
 import { Dialog, type Close } from '../components/Dialog'
 import { Field } from '../components/Field'
 import { TableScroll } from '../components/TableScroll'
 import { Time } from '../components/Time'
 import { useOnce } from '../useOnce'
 
-type Key = { id: number; name: string; prefix: string; monthly_quota: number | null
-  max_concurrency: number | null; revoked_at: string | null; last_used_at: string | null; used: number }
 type Form = { name: string; monthly_quota: string; max_concurrency: string }
 
 const POSITIVE = 'Use a whole number above 0, or leave it empty.'
@@ -86,7 +85,7 @@ function CreateKey({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<Form>({ name: '', monthly_quota: '', max_concurrency: '' })
   const [error, setError] = useState<{ field: string; message: string } | null>(null)
   const once = useOnce()
-  const create = useMutation<Key & { key: string }, ApiError, object>({
+  const create = useMutation<CreatedKey, ApiError, object>({
     mutationFn: (body) => request('/keys', { method: 'POST', body }),
     gcTime: 0, // The raw key leaves the mutation cache when the dialog closes.
     onSuccess: () => client.invalidateQueries({ queryKey: ['keys'] }),

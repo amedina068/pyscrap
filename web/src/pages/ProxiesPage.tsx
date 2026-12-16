@@ -1,18 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { request, type ApiError } from '../api'
+import type { CheckResult as Check, ProxyRow as Proxy } from '../api-types'
 import { Dialog, type Close } from '../components/Dialog'
 import { Field } from '../components/Field'
 import { TableScroll } from '../components/TableScroll'
 import { Time } from '../components/Time'
 import { useOnce } from '../useOnce'
 
-type Proxy = {
-  id: number; label: string; display: string; country: string | null; premium: boolean
-  enabled: boolean; last_check_at: string | null; last_check_ok: boolean | null
-  last_check_error: string | null; last_exit_ip: string | null; error: string | null
-}
-type Check = { ok: boolean; exit_ip: string | null; latency_ms: number; reason: string | null }
 
 export function ProxiesPage() {
   const client = useQueryClient()

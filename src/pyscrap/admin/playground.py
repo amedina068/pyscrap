@@ -1,6 +1,7 @@
 """The playground: one scrape from the admin session, with no API key."""
 
 import time
+from typing import TypedDict
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -12,12 +13,23 @@ router = APIRouter()
 MAX_BODY = 2 * 1024 * 1024
 
 
+class PlaygroundResult(TypedDict):
+    status: int
+    headers: dict[str, str]
+    duration_ms: int
+    body: str
+    truncated: bool
+    binary: bool
+
+
 def _text(value: str | int | float | bool) -> str:
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
 @router.post("/playground")
-async def playground(params: dict[str, str | int | float | bool], request: Request) -> dict:
+async def playground(
+    params: dict[str, str | int | float | bool], request: Request
+) -> PlaygroundResult:
     """The same params and checks as /api/v1. No key, so no quota and no usage count.
 
     run_scrape keeps the SSRF guard and the global transport limits.

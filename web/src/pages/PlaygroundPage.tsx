@@ -1,10 +1,9 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { Fragment, useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { request, type ApiError } from '../api'
+import type { PlaygroundResult as Result } from '../api-types'
 
 type Params = Record<string, string | boolean>
-type Result = { status: number; headers: Record<string, string>; duration_ms: number
-  body: string; truncated: boolean; binary: boolean }
 /**
  * The last run. It is in the query client and not in the page, so a return to the page shows it
  * and blocks a second run. A logout clears the client, and with it the run.

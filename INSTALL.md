@@ -16,7 +16,7 @@ Do these steps in order. Each pyscrap command takes `--json` and prints one obje
 3. Start the container. If port 8080 is in use, use `-p 127.0.0.1:<free port>:8080` and that port in each URL.
 
    ```sh
-   docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data --shm-size=1g --restart unless-stopped ghcr.io/amedina068/pyscrap
+   docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data --shm-size=1g --restart unless-stopped --memory 3g --pids-limit 1024 --tmpfs /tmp:size=512m ghcr.io/amedina068/pyscrap
    ```
 
 4. Poll `curl -fsS http://127.0.0.1:8080/health` every 2 s, for 60 s at most. If it fails, follow the `Fix:` line in `docker logs pyscrap`.

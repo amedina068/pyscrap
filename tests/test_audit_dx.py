@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -152,3 +153,40 @@ def test_the_dockerfile_pins_the_camoufox_build_that_the_locked_package_pairs_wi
 def test_each_dependabot_entry_waits_7_days():
     text = repo_text(".github/dependabot.yml")
     assert text.count("cooldown: {default-days: 7}") == text.count("package-ecosystem:") == 4
+
+
+LIMITS = ["--memory 3g", "--pids-limit 1024", "--tmpfs /tmp:size=512m"]
+
+
+@pytest.mark.parametrize("name", ["docker-compose.yml", "docker-compose.image.yml"])
+def test_compose_limits_memory_processes_and_tmp(name):
+    text = repo_text(name)
+    assert "mem_limit: 3g" in text and "pids_limit: 1024" in text
+    assert "- /tmp:size=512m" in text
+
+
+def test_every_docker_run_of_the_docs_and_install_restarts_and_limits_the_container():
+    dry_run = subprocess.run(
+        [ROOT / "install.sh", "--dry-run", "--non-interactive"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    runs = [line for line in dry_run.splitlines() if "docker run -d" in line]
+    for doc in ["README.md", "INSTALL.md"]:
+        runs += [line for line in repo_text(doc).splitlines() if "docker run -d" in line]
+    assert len(runs) == 4
+    for line in runs:
+        assert "--restart unless-stopped" in line, line
+        assert all(limit in line for limit in LIMITS), line
+
+
+def test_the_readme_gives_compose_a_pinned_upgrade_and_a_rollback():
+    readme = repo_text("README.md")
+    assert "docker-compose.image.yml" in readme and "install.sh" in readme
+    upgrade = readme.split("## Upgrade", 1)[1].split("\n## ", 1)[0]
+    assert "ghcr.io/amedina068/pyscrap:0.1.0" in upgrade and "To roll back" in upgrade
+    # The publish workflow pushes the version tag that the rollback uses.
+    publish = repo_text(".github/workflows/docker-publish.yml")
+    assert "${{ env.IMAGE }}:${{ steps.version.outputs.version }}\n" in publish
+    assert "does not go through the filter, so this byte cap does not apply" in readme

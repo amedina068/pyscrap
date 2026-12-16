@@ -5,7 +5,7 @@
 A self-hosted scraper API that accepts the ScrapingBee HTML API contract, with an admin for keys, quotas and proxies. It has best-effort browser challenge handling: if a site shows the Cloudflare "Just a moment..." page, pyscrap tries to pass it in a browser.
 
 ```sh
-docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data --shm-size=1g ghcr.io/amedina068/pyscrap
+docker run -d --name pyscrap --restart unless-stopped -p 127.0.0.1:8080:8080 -v pyscrap:/data --shm-size=1g --memory 3g --pids-limit 1024 --tmpfs /tmp:size=512m ghcr.io/amedina068/pyscrap
 docker logs pyscrap 2>&1 | tail -2
 #   ✓ pyscrap is ready (3.1s)
 #   → Open http://localhost:8080/setup?token=... (valid for 1 hour, until you set a password)
@@ -17,9 +17,17 @@ Open the setup URL. Set a password of 12 to 1024 characters that is not only spa
 curl "http://localhost:8080/api/v1/?api_key=YOUR_API_KEY&url=https://example.com"
 ```
 
-Chromium needs more than the default 64 MB of `/dev/shm`, so keep `--shm-size=1g`. The image is for `linux/amd64` only. If you lose the setup URL, run `docker exec pyscrap pyscrap setup-url`. While no owner exists, pyscrap makes a new setup URL at each start and for each `install`, `setup-url` or `owner:reset`. The new URL replaces the older one, so the older setup URL stops working. After the setup, log in at `http://localhost:8080/login`. To install with an AI agent, give it [INSTALL.md](INSTALL.md).
+Chromium needs more than the default 64 MB of `/dev/shm`, so keep `--shm-size=1g`. The memory, process and `/tmp` limits fit one Chromium and one Camoufox at the default concurrency. If you raise `PYSCRAP_BROWSER_CONCURRENCY`, raise `--memory` too. The image is for `linux/amd64` only. If you lose the setup URL, run `docker exec pyscrap pyscrap setup-url`. While no owner exists, pyscrap makes a new setup URL at each start and for each `install`, `setup-url` or `owner:reset`. The new URL replaces the older one, so the older setup URL stops working. After the setup, log in at `http://localhost:8080/login`. To install with an AI agent, give it [INSTALL.md](INSTALL.md).
 
 pyscrap is not affiliated with ScrapingBee. pyscrap is compatible with the ScrapingBee HTML API for the parameters in the [Supported params](#supported-params) table.
+
+### With Docker Compose or the install script
+
+- `install.sh` runs the image with the same options and prints the setup URL. Run `./install.sh --dry-run` to see the commands.
+- `docker compose -f docker-compose.image.yml up -d` runs the published image. Set `PYSCRAP_VERSION=0.1.0` to pin a release.
+- `docker compose up -d` builds the image from this checkout and runs it.
+
+All three bind to `127.0.0.1:8080` and set the same limits as the quick start.
 
 ## Migrate from ScrapingBee
 
@@ -106,6 +114,8 @@ A proxy URL must start with `http://` or `https://`. A user name needs a passwor
 
 pyscrap checks that the target name resolves to a public address. Without a proxy, a filter in pyscrap connects the browsers only to the checked address. A proxy from the pool replaces this filter, and the proxy resolves the name again. Thus split-horizon DNS and DNS rebinding are not covered through a proxy. A proxy inside a private network voids the guard for the names that it resolves. Add only proxies that you trust and that cannot reach your private network.
 
+Without a proxy, the filter also closes a browser response after 50 MB. A request through a proxy from the pool does not go through the filter, so this byte cap does not apply. The 50 MB cap on the page HTML and the memory limit of the container still apply.
+
 ## Run on a server
 
 The quick start binds to `127.0.0.1`. Do not publish port 8080 to the internet, because a stranger can open `/setup` before you.
@@ -182,11 +192,15 @@ If you forget the password, run `docker exec pyscrap pyscrap owner:reset`. It re
 
 Back up the volume first. Add the same `-e` options that you used before. If you open pyscrap with a host name, add `-e PYSCRAP_ALLOWED_HOSTS=<that name>`. Without it, version 0.1.0 refuses login and setup with 421. pyscrap migrates the database when it starts, and an older version refuses a newer database.
 
+Each release has an image tag with its version, for example `ghcr.io/amedina068/pyscrap:0.1.0`. To pin a release, use that tag in place of the image name below.
+
 ```sh
 docker pull ghcr.io/amedina068/pyscrap
 docker stop -t 30 pyscrap && docker rm pyscrap
-docker run -d --name pyscrap -p 127.0.0.1:8080:8080 -v pyscrap:/data --shm-size=1g ghcr.io/amedina068/pyscrap
+docker run -d --name pyscrap --restart unless-stopped -p 127.0.0.1:8080:8080 -v pyscrap:/data --shm-size=1g --memory 3g --pids-limit 1024 --tmpfs /tmp:size=512m ghcr.io/amedina068/pyscrap
 ```
+
+To roll back, stop and remove the container. Restore the backup of the volume (read [Backup](#backup)). Then run the command above with the tag of the older version. Without the backup, the older version refuses the migrated database.
 
 ## Backup
 
@@ -196,6 +210,12 @@ The volume holds the database and `/data/.secrets`. Back up both. Without `/data
 docker stop -t 30 pyscrap
 docker run --rm -v pyscrap:/data -v "$PWD":/backup alpine tar czf /backup/pyscrap.tgz -C /data .
 docker start pyscrap
+```
+
+To restore the backup, stop the container. Then replace the files of the volume with the files of the backup:
+
+```sh
+docker run --rm -v pyscrap:/data -v "$PWD":/backup alpine sh -c 'find /data -mindepth 1 -delete && tar xzf /backup/pyscrap.tgz -C /data'
 ```
 
 ## Run from source

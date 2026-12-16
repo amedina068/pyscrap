@@ -15,28 +15,29 @@ class Settings(BaseSettings):
     api_keys: list[str] = Field(default_factory=list)
 
     host: str = "127.0.0.1"
-    port: int = 8080
+    # Port 0 lets the OS pick a free port.
+    port: int = Field(8080, ge=0, le=65535)
 
     # The Chromium binary for render_js. Empty means the Playwright Chromium.
     chromium_path: str = ""
-    browser_concurrency: int = 3
+    browser_concurrency: int = Field(3, ge=1)
     # Camoufox pages open at one time. Camoufox opens only for a Cloudflare challenge.
-    stealth_concurrency: int = 2
-    http_concurrency: int = 16
+    stealth_concurrency: int = Field(2, ge=1)
+    http_concurrency: int = Field(16, ge=1)
 
     # The minimum time between two requests to the same target host.
-    per_host_interval: float = 0.5
+    per_host_interval: float = Field(0.5, ge=0)
 
     # The default timeout for one target request, in seconds. Some slow
     # origins need more than 2 minutes to send one page.
-    timeout: float = 140.0
+    timeout: float = Field(140.0, ge=1)
 
     # Set to true only in tests. It lets the service fetch private addresses.
     allow_private: bool = False
 
     # The directory for the database and the secrets.
     data_dir: Path = Path("./data")
-    log_retention_days: int = 14
+    log_retention_days: int = Field(14, ge=1)
     # The URL that the proxy test calls. It must answer with the public IP.
     proxy_check_url: str = "https://api.ipify.org?format=json"
     # The reverse proxies that uvicorn trusts for X-Forwarded-*. Empty trusts no proxy.

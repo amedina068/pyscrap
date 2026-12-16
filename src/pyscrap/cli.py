@@ -9,6 +9,7 @@ import asyncio
 import errno
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -19,6 +20,8 @@ from importlib.metadata import version
 from pathlib import Path
 
 import uvicorn
+from pydantic import ValidationError
+from pydantic_settings import SettingsError
 
 from . import clock, db, keyfile, keys, owner
 from .config import Settings, settings
@@ -445,6 +448,20 @@ COMMANDS = {
 }
 
 
+def setting_problems(exc: ValidationError | SettingsError) -> list[dict[str, str]]:
+    """Name the variable of each bad setting. Do not show the value, because it can be a key."""
+    fix = "See the Settings table in README.md."
+    if isinstance(exc, SettingsError):
+        # pydantic-settings parses only the list settings as JSON.
+        field = re.search(r'field "(\w+)"', str(exc))
+        name = f"PYSCRAP_{field[1].upper()}" if field else "A PYSCRAP_ variable"
+        return [error("bad_setting", f'{name}: Use a JSON list, for example ["<key>"].', fix)]
+    return [
+        error("bad_setting", f"PYSCRAP_{str(item['loc'][0]).upper()}: {item['msg']}.", fix)
+        for item in exc.errors()
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     try:
@@ -453,4 +470,8 @@ def main(argv: list[str] | None = None) -> int:
         command = next((arg for arg in argv if arg in COMMANDS), "")
         fix = f"Run pyscrap {command} --help." if command else "Run pyscrap --help."
         return emit(command, "--json" in argv, {}, [error("bad_input", str(exc), fix)], 2)
+    try:
+        settings()
+    except (ValidationError, SettingsError) as exc:
+        return emit(args.command, args.json, {}, setting_problems(exc), 2)
     return COMMANDS[args.command](args)

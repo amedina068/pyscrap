@@ -189,7 +189,9 @@ async def test_a_change_drops_the_clearances_of_the_proxy(database, change):
     if change == "delete":
         assert await proxies.delete(database, old.id)
     else:
-        assert await proxies.edit(database, old.id, "b", "", False, enabled=change == "edit")
+        assert await proxies.edit(
+            database, old.id, "b", "", premium=False, enabled=change == "edit"
+        )
     assert not cloudflare.is_stealth_host("example.com", old)
     assert await proxies.pick(database, False, "") == (old if change == "edit" else None)
 

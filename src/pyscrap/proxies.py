@@ -8,6 +8,7 @@ import sqlite3
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import unquote, urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -108,7 +109,7 @@ def _country(country: str | None) -> str | None:
 
 
 async def add(
-    database: Database, label: str, url: str, country: str | None = None, premium: bool = False
+    database: Database, label: str, url: str, country: str | None = None, *, premium: bool = False
 ) -> int:
     """Store a new proxy. Return its id. A bad URL raises ProxyURLError."""
     # database.path is $DATA/pyscrap.db, so its folder holds .secrets.
@@ -118,7 +119,8 @@ async def add(
         "INSERT INTO proxies (label, url_encrypted, display, country, premium, created_at)"
         " VALUES (?, ?, ?, ?, ?, ?)"
     )
-    return await database.write(lambda conn: conn.execute(sql, values).lastrowid)
+    # A successful INSERT always sets lastrowid.
+    return await database.write(lambda conn: cast("int", conn.execute(sql, values).lastrowid))
 
 
 async def edit(
@@ -126,16 +128,23 @@ async def edit(
     proxy_id: int,
     label: str,
     country: str | None,
+    *,
     premium: bool,
     enabled: bool,
     url: str | None = None,
 ) -> bool:
     """Replace the fields of a proxy. url=None keeps the URL. Return False for an unknown id."""
-    sets = {"label": label, "country": _country(country), "premium": premium, "enabled": enabled}
+    sets: dict[str, object] = {
+        "label": label,
+        "country": _country(country),
+        "premium": premium,
+        "enabled": enabled,
+    }
     if url is not None:
         token = _fernet(database.path.parent).encrypt(validate(url).encode())
         sets |= {"url_encrypted": token, "display": display(url)}
-    sql = f"UPDATE proxies SET {', '.join(f'{name} = ?' for name in sets)} WHERE id = ?"
+    columns = ", ".join(f"{name} = ?" for name in sets)
+    sql = f"UPDATE proxies SET {columns} WHERE id = ?"  # noqa: S608 (constant column names)
     found = await database.write(
         lambda conn: conn.execute(sql, (*sets.values(), proxy_id)).rowcount
     )
@@ -162,7 +171,7 @@ async def list_proxies(database: Database) -> list[ProxyRow]:
     ]
 
 
-def _select_all(conn: sqlite3.Connection) -> list[tuple[bytes, dict]]:
+def _select_all(conn: sqlite3.Connection) -> list[tuple[bytes, dict[str, Any]]]:
     cursor = conn.execute(
         "SELECT url_encrypted, id, label, display, country, premium, enabled, last_check_at,"
         " last_check_ok, last_check_error, last_exit_ip, last_check_latency_ms, created_at FROM proxies"
@@ -216,7 +225,7 @@ async def pick(database: Database, premium: bool, country: str) -> fetch.Proxy |
     return fetch.Proxy(proxy_id, url, label)
 
 
-def _enabled(conn: sqlite3.Connection) -> list[tuple]:
+def _enabled(conn: sqlite3.Connection) -> list[tuple[int, bytes, int, str | None, str]]:
     return conn.execute(
         "SELECT id, url_encrypted, premium, country, label FROM proxies WHERE enabled = 1 ORDER BY id"
     ).fetchall()

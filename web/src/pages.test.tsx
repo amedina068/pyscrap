@@ -141,3 +141,24 @@ test.each([
   // The shell then shows at once, and no old 401 of the session probe shows.
   expect(client.getQueryData(['session'])).toBe(true)
 })
+
+test('a double submit sends one login and one setup', async () => {
+  history.replaceState(null, '', '/login')
+  const login = answers([401, { message: 'Wrong password.', field: 'password' }], [401])
+  const page = renderWithClient(<LoginPage />)
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'x' } })
+  const form = screen.getByRole('button', { name: 'Log in' }).closest('form')!
+  fireEvent.submit(form)
+  fireEvent.submit(form)
+  await screen.findByRole('alert')
+  expect(login).toHaveBeenCalledTimes(1)
+  page.unmount()
+  history.replaceState(null, '', '/setup?token=abc')
+  const setup = answers(TOKEN_OK, [204], [204])
+  renderWithClient(<SetupPage />)
+  fireEvent.change(await screen.findByLabelText('Owner password'), { target: { value: 'a'.repeat(12) } })
+  fireEvent.submit(screen.getByRole('button', { name: 'Save password' }).closest('form')!)
+  fireEvent.submit(screen.getByRole('button', { name: 'Save password' }).closest('form')!)
+  await waitFor(() => expect(location.pathname).toBe('/keys'))
+  expect(setup).toHaveBeenCalledTimes(2)
+})

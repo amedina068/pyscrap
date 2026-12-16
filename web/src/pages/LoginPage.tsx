@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { login, type ApiError } from '../api'
+import { useOnce } from '../useOnce'
 import { focusHeading, navigate, safeNext } from '../useRoute'
 
 /** The page after the login. A next path of the login page itself goes to /keys. */
@@ -14,6 +15,7 @@ export function LoginPage() {
   const [expired] = useState(() => new URLSearchParams(location.search).get('reason') === 'expired')
   const field = useRef<HTMLInputElement>(null)
   const client = useQueryClient()
+  const once = useOnce() // Each wrong password counts toward the lockout.
   useEffect(focusHeading, [])
   const enter = useMutation<void, ApiError>({
     mutationFn: () => login(password),
@@ -33,7 +35,7 @@ export function LoginPage() {
         className="stack"
         onSubmit={(event) => {
           event.preventDefault()
-          enter.mutate()
+          once(() => enter.mutateAsync())
         }}
       >
         <label htmlFor="password">Password</label>

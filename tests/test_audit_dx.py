@@ -136,6 +136,16 @@ def test_the_gate_runs_pytest_in_parallel_and_audits_the_runtime_npm_packages():
     assert any(name.startswith("pytest-xdist") for name in dev)
 
 
+def test_the_gate_runs_mypy_and_checks_the_branch_coverage():
+    gate = repo_text("scripts/ci-local.sh")
+    assert "\nuv run mypy\n" in gate
+    assert re.search(r"pytest .*--cov --cov-report=\S+ --cov-fail-under=\d+\n", gate)
+    project = tomllib.loads(repo_text("pyproject.toml"))
+    dev = project["dependency-groups"]["dev"]
+    assert {name.split(">")[0] for name in dev} >= {"mypy", "pytest-cov"}
+    assert project["tool"]["coverage"]["run"]["branch"] is True
+
+
 def test_contributing_gives_the_fast_loop_the_secret_scan_and_the_dev_proxy_setting():
     text = repo_text("CONTRIBUTING.md")
     fast = text.split("## Fast loop", 1)[1].split("\n## ", 1)[0]

@@ -169,3 +169,25 @@ async def test_a_host_with_a_held_turn_is_kept(monkeypatch):
     async with fetch._host_locks["a.example.com"]:
         await fetch.wait_turn("b.example.com")
         assert "a.example.com" in fetch._host_locks
+
+
+class FailingClose:
+    def __init__(self, calls: list[str]) -> None:
+        self.calls = calls
+
+    async def close(self) -> None:
+        self.calls.append("browser")
+        raise RuntimeError("the handler is closed")
+
+    async def stop(self) -> None:
+        self.calls.append("playwright")
+
+
+async def test_a_failed_browser_close_still_stops_playwright(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(fetch, "_browser", FailingClose(calls))
+    monkeypatch.setattr(fetch, "_playwright", FailingClose(calls))
+    with pytest.raises(RuntimeError):
+        await fetch.close_browser()
+    assert calls == ["browser", "playwright"]
+    assert fetch._browser is None and fetch._playwright is None

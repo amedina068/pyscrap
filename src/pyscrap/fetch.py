@@ -405,14 +405,19 @@ async def close_browser() -> None:
     global _playwright, _browser, _egress
     # Hold the lock for the whole close. A launch that still runs ends first, and no
     # new launch can start with the closed egress proxy.
+    # Each step runs, also after a step that fails. The first error goes to the caller.
     async with _browser_lock:
-        if _egress is not None:  # First, so an error in the browser close cannot leak it.
-            await _egress.close()
-        if _browser is not None:
-            await _browser.close()
-        if _playwright is not None:
-            await _playwright.stop()
+        steps = (_egress and _egress.close, _browser and _browser.close)
+        steps += (_playwright and _playwright.stop,)
         _browser = _playwright = _egress = None
+        failed = None
+        for step in filter(None, steps):
+            try:
+                await step()
+            except Exception as exc:
+                failed = failed or exc
+        if failed:
+            raise failed
 
 
 async def fetch_browser(

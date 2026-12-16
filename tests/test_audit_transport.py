@@ -2,11 +2,13 @@
 
 import asyncio
 import contextlib
+import time
 
 import pytest
 from curl_cffi import CurlError
 
 from pyscrap import egress, fetch, guard
+from pyscrap.config import settings
 
 
 class EndlessServer:
@@ -84,3 +86,86 @@ def test_a_short_proxy_host_does_not_change_other_words():
     proxy = fetch.Proxy(1, "http://p:3128", "pool-a")
     error = fetch.wrap_error(CurlError("curl: (7) Failed to connect to p port 3128"), proxy=proxy)
     assert str(error) == "curl: (7) Failed to connect to pool-a port 3128"
+
+
+async def ends_at_the_deadline(waiter, limit: float = 1.0) -> None:
+    """Run `waiter`, which must give a timeout FetchError before `limit` seconds."""
+    started = time.monotonic()
+    with pytest.raises(fetch.FetchError) as error:
+        await asyncio.wait_for(waiter, 3)
+    assert error.value.kind == fetch.TIMEOUT
+    assert time.monotonic() - started < limit
+
+
+async def test_a_wait_for_the_host_turn_ends_at_the_deadline(monkeypatch):
+    monkeypatch.setenv("PYSCRAP_PER_HOST_INTERVAL", "5")
+    settings.cache_clear()
+    await fetch.wait_turn("example.com")  # The old call form still works.
+    await ends_at_the_deadline(fetch.wait_turn("example.com", time.monotonic() + 0.2))
+    lock = fetch._host_locks["example.com"]
+    async with lock:  # Another request holds the turn.
+        await ends_at_the_deadline(fetch.wait_turn("example.com", time.monotonic() + 0.2))
+    assert not lock.locked()
+
+
+async def test_a_wait_for_an_http_slot_ends_at_the_deadline():
+    fetch._http_slots = asyncio.Semaphore(1)
+    await fetch._http_slots.acquire()
+    await ends_at_the_deadline(fetch.fetch_http("http://example.com/", {}, 0.2))
+
+
+async def test_a_wait_for_a_browser_slot_ends_at_the_deadline():
+    fetch._browser_slots = asyncio.Semaphore(1)
+    await fetch._browser_slots.acquire()
+    deadline = time.monotonic() + 0.2
+    await ends_at_the_deadline(
+        fetch.fetch_browser("http://example.com/", {}, deadline, None, 0, False)
+    )
+
+
+@pytest.mark.parametrize("transport", ["http", "browser"])
+async def test_a_slow_dns_answer_ends_at_the_deadline(monkeypatch, transport):
+    monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "false")
+    settings.cache_clear()
+
+    async def resolve(host: str) -> list[str]:
+        await asyncio.sleep(10)
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(guard, "resolve", resolve)
+    url, deadline = "http://slow-dns.example.com/", time.monotonic() + 0.2
+    if transport == "http":
+        await ends_at_the_deadline(fetch.fetch_http(url, {}, 0.2))
+    else:
+        await ends_at_the_deadline(fetch.fetch_browser(url, {}, deadline, None, 0, False))
+
+
+async def test_the_host_turns_forget_the_hosts_whose_turn_is_over(monkeypatch):
+    monkeypatch.setenv("PYSCRAP_PER_HOST_INTERVAL", "0.05")
+    settings.cache_clear()
+    for host in ("a.example.com", "b.example.com"):
+        await fetch.wait_turn(host)
+    await asyncio.sleep(0.1)
+    await fetch.wait_turn("c.example.com")
+    assert list(fetch._host_last) == list(fetch._host_locks) == ["c.example.com"]
+
+
+async def test_the_host_turns_keep_at_most_the_cap(monkeypatch):
+    monkeypatch.setattr(fetch, "HOST_CACHE_MAX", 2)
+    hosts = [f"{n}.example.com" for n in range(4)]
+    for host in hosts:
+        await fetch.wait_turn(host)
+    assert list(fetch._host_last) == list(fetch._host_locks) == hosts[-2:]
+
+
+async def test_a_turn_that_did_not_start_keeps_no_lock():
+    await ends_at_the_deadline(fetch.wait_turn("late.example.com", time.monotonic() - 1))
+    assert "late.example.com" not in fetch._host_locks
+
+
+async def test_a_host_with_a_held_turn_is_kept(monkeypatch):
+    monkeypatch.setattr(fetch, "HOST_CACHE_MAX", 1)
+    await fetch.wait_turn("a.example.com")
+    async with fetch._host_locks["a.example.com"]:
+        await fetch.wait_turn("b.example.com")
+        assert "a.example.com" in fetch._host_locks

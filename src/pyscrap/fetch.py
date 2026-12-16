@@ -142,6 +142,30 @@ def ms_left(deadline: float, kind: str = TIMEOUT) -> float:
     return left
 
 
+async def until(deadline: float | None, step, *args):
+    """Await `step(*args)`. At `deadline`, cancel it and raise a timeout FetchError.
+
+    With no deadline, the step can wait with no limit.
+    """
+    if deadline is None:
+        return await step(*args)
+    try:
+        async with asyncio.timeout(ms_left(deadline) / 1000):
+            return await step(*args)
+    except TimeoutError:
+        raise FetchError("the request deadline passed", TIMEOUT) from None
+
+
+@contextlib.asynccontextmanager
+async def slot(lock: asyncio.Lock | asyncio.Semaphore, deadline: float | None):
+    """Hold `lock`. Wait for it only until `deadline`."""
+    await until(deadline, lock.acquire)
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 async def within(deadline: float, kind: str, step, *args, **kwargs):
     """Await a browser step that has no timeout. A page or context that comes too late is closed."""
     timeout = ms_left(deadline, kind) / 1000  # Past the deadline, the step does not start.
@@ -186,14 +210,44 @@ _host_locks: dict[str, asyncio.Lock] = {}
 _host_last: dict[str, float] = {}
 
 
-async def wait_turn(host: str) -> None:
-    """Keep at least `per_host_interval` seconds between two starts on one host."""
+async def wait_turn(host: str, deadline: float | None = None) -> None:
+    """Keep at least `per_host_interval` seconds between two starts on one host.
+
+    A turn that comes after `deadline` is a timeout FetchError.
+    """
+    _forget_old_turns()
     lock = _host_locks.setdefault(host, asyncio.Lock())
+    try:
+        await until(deadline, _take_turn, host, lock)
+    finally:
+        if host not in _host_last and not lock.locked():
+            del _host_locks[host]  # A first turn that did not start keeps no lock.
+
+
+async def _take_turn(host: str, lock: asyncio.Lock) -> None:
     async with lock:
         gap = settings().per_host_interval - (time.monotonic() - _host_last.get(host, 0.0))
         if gap > 0:
             await asyncio.sleep(gap)
+        # Insert again at the end, so the oldest turn is always first.
+        _host_last.pop(host, None)
         _host_last[host] = time.monotonic()
+
+
+def _forget_old_turns() -> None:
+    """Forget the oldest hosts whose interval is over. Leave room for one more host under HOST_CACHE_MAX.
+
+    A host with a held lock stays, because its holder moves it to the end.
+    """
+    now, interval = time.monotonic(), settings().per_host_interval
+    while _host_last:
+        host = next(iter(_host_last))
+        if now - _host_last[host] < interval and len(_host_last) < HOST_CACHE_MAX:
+            return
+        if (lock := _host_locks.get(host)) and lock.locked():
+            return
+        del _host_last[host]
+        _host_locks.pop(host, None)
 
 
 def forwardable(name: str) -> bool:
@@ -219,7 +273,10 @@ async def fetch_http(
     _http_slots = _http_slots or asyncio.Semaphore(settings().http_concurrency)
 
     deadline = time.monotonic() + timeout  # One deadline for all the redirects.
-    async with _http_slots, AsyncSession(impersonate=impersonate, cookies=cookies) as session:
+    async with (
+        slot(_http_slots, deadline),
+        AsyncSession(impersonate=impersonate, cookies=cookies) as session,
+    ):
         current, first_status = url, 0
         for _ in range(MAX_REDIRECTS + 1):
             # The forwarded headers are for the target origin. Another origin gets none.
@@ -246,7 +303,7 @@ async def fetch_http(
 
 async def _send(session, url, headers, deadline, proxy, method="GET", data=None):
     """Send one request with no redirect. curl connects only to the address that the guard checked."""
-    addresses = await check_target(url, proxy)
+    addresses = await until(deadline, check_target, url, proxy)
     # With a proxy, the proxy resolves the name, so there is no pin.
     pin = _pin(url, [] if proxy else addresses)
     # curl stops a body past the cap, also a chunked body with no Content-Length.
@@ -369,9 +426,9 @@ async def fetch_browser(
 ) -> Result:
     global _browser_slots
     _browser_slots = _browser_slots or asyncio.Semaphore(settings().browser_concurrency)
-    await check_target(url, proxy)
+    await until(deadline, check_target, url, proxy)
 
-    async with _browser_slots:
+    async with slot(_browser_slots, deadline):
         browser = await ready(deadline, TIMEOUT, _get_browser)
         options = dict(CONTEXT)
         if proxy:
@@ -394,7 +451,7 @@ async def fetch_browser(
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _settled_content(page)
                 content = encode_page(html)
-                await _check_final_url(page.url, url, proxy)
+                await _check_final_url(page.url, url, proxy, deadline)
                 initial_status = await _first_status(response)
             except FetchError:
                 raise
@@ -419,14 +476,14 @@ async def fetch_browser(
                 await context.close()
 
 
-async def _check_final_url(final: str, url: str, proxy: Proxy | None) -> None:
+async def _check_final_url(final: str, url: str, proxy: Proxy | None, deadline: float) -> None:
     """Refuse a page that a redirect took to a host that the guard refuses.
 
     Some Chromium builds show the empty 403 of the egress proxy as the page.
     """
     if final != url and final.startswith(("http:", "https:")):
         try:
-            await check_target(final, proxy)
+            await until(deadline, check_target, final, proxy)
         except ForbiddenTarget as exc:
             raise FetchError(str(exc)) from exc
 

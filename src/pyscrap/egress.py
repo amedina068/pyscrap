@@ -12,6 +12,9 @@ from . import guard
 # Chromium and Firefox turn this empty 403 from a proxy into a navigation error.
 REFUSED = b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 HOP_HEADERS = (b"connection:", b"keep-alive:", b"proxy-connection:", b"proxy-authorization:")
+# A connection that sends more bytes to the browser is closed. fetch uses the same cap.
+MB = 1024 * 1024
+MAX_BODY_BYTES = 50 * MB
 
 
 class EgressProxy:
@@ -65,7 +68,7 @@ class EgressProxy:
                 start = f"{method} {path} {version}".encode()
                 upstream.write(b"\r\n".join([start, *lines, b"Connection: close", b"", b""]))
             pipes = [asyncio.create_task(_pipe(reader, upstream))]
-            pipes.append(asyncio.create_task(_pipe(up_reader, writer)))
+            pipes.append(asyncio.create_task(_pipe(up_reader, writer, MAX_BODY_BYTES)))
             # The exchange ends when one side closes.
             _, pending = await asyncio.wait(pipes, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
@@ -82,8 +85,13 @@ class EgressProxy:
                     stream.close()
 
 
-async def _pipe(reader, writer) -> None:
+async def _pipe(reader, writer, limit: int | None = None) -> None:
+    """Copy the bytes until a side closes. Stop before the copy passes `limit` bytes."""
+    sent = 0
     with contextlib.suppress(Exception):
         while data := await reader.read(65536):
+            sent += len(data)
+            if limit is not None and sent > limit:
+                return
             writer.write(data)
             await writer.drain()

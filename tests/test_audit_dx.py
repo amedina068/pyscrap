@@ -2,6 +2,8 @@
 
 import json
 import os
+import tomllib
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
@@ -10,6 +12,15 @@ from pyscrap import cli
 from pyscrap.config import Settings
 
 FIX = "See the Settings table in README.md."
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def repo_text(name: str) -> str:
+    """A repo file. The image test target copies only tests/, so skip there."""
+    path = ROOT / name
+    if not path.exists():
+        pytest.skip(f"{name} is not in this tree")
+    return path.read_text()
 
 
 @pytest.mark.parametrize(
@@ -110,3 +121,19 @@ def test_command_help_says_what_it_does_and_where_the_settings_come_from(capsys,
 def test_top_level_help_lists_the_exit_codes(capsys):
     text = help_text(capsys)
     assert "Exit codes: 0 success, 1 failed, 2 bad input, 3 conflict." in text
+
+
+def test_the_gate_runs_pytest_in_parallel_and_audits_the_runtime_npm_packages():
+    gate = repo_text("scripts/ci-local.sh")
+    assert 'uv run pytest -q -m "not browser" -n auto' in gate
+    assert "npm audit --omit=dev" in gate
+    dev = tomllib.loads(repo_text("pyproject.toml"))["dependency-groups"]["dev"]
+    assert any(name.startswith("pytest-xdist") for name in dev)
+
+
+def test_contributing_gives_the_fast_loop_the_secret_scan_and_the_dev_proxy_setting():
+    text = repo_text("CONTRIBUTING.md")
+    fast = text.split("## Fast loop", 1)[1].split("\n## ", 1)[0]
+    assert "uv run ruff check" in fast and '-m "not browser" -n auto' in fast
+    assert "scripts/gitleaks.sh history" in text
+    assert "PYSCRAP_API" in text and "PYSCRAP_API" in repo_text("web/vite.config.ts")

@@ -10,13 +10,15 @@ pyscrap is Python 3.13 with FastAPI, Playwright (Chromium), Camoufox and SQLite.
 4. Install Camoufox: `uv run camoufox fetch`.
 5. Build the admin app: `(cd web && npm ci && npm run build)`. Without the build, the setup URL returns 404.
 6. Start the API: `uv run pyscrap serve`. Open the setup URL from the last log line.
-7. To change the admin app, run `npm run dev` in `web/`. Vite sends the API calls to port 8080.
+7. To change the admin app, run `npm run dev` in `web/`. Vite sends the API calls to `http://127.0.0.1:8080`.
+8. If the API runs on another address, set `PYSCRAP_API`, for example `PYSCRAP_API=http://127.0.0.1:8790 npm run dev`.
 
 The project pins `playwright==1.62.*` and `camoufox==0.5.9`. A new browser build can change the challenge handling and the proxy behavior. Dependabot does not propose minor or major updates of these two. Update them by hand, and run the browser tests and the compat suite.
 
 ## Tests
 
-- Run `scripts/ci-local.sh` before each push. CI runs the same script: the lock check, ruff, pytest without browsers, the web checks, shellcheck and actionlint.
+- Run `scripts/ci-local.sh` before each push. CI runs the same script: the lock check, ruff, pytest without browsers (in parallel with `-n auto`), the web checks, `npm audit --omit=dev`, shellcheck and actionlint.
+- CI also runs `scripts/gitleaks.sh history`. It scans each commit for secrets in a container, so it needs Docker. Run it before you push a branch with new commits.
 - Run the browser tests with `uv run pytest -m browser`. They skip when Chromium or Camoufox is missing.
 - The compat suite in `tests/compat/` uses the official ScrapingBee Python client. Each change to the scrape API must keep it green.
 - `scripts/image-smoke.sh` builds the image and checks it. `scripts/image-smoke.sh compat` runs the full compat suite in the image.
@@ -24,6 +26,16 @@ The project pins `playwright==1.62.*` and `camoufox==0.5.9`. A new browser build
 - Write the failing test first, then the fix. Use `example.com` and synthetic data in fixtures.
 - Keep a change small. Do not add a feature, a setting or an abstraction that no caller needs.
 - Never log an API key, a proxy password, a session cookie or a setup token.
+
+## Fast loop
+
+The full gate takes about 1 minute. While you change the code, use these shorter steps:
+
+1. Lint and format: `uv run ruff check --fix && uv run ruff format`.
+2. Run the tests without browsers: `uv run pytest -q -m "not browser" -n auto`.
+3. Run one test: `uv run pytest -q tests/test_cli.py::test_no_subcommand_runs_serve`.
+
+Run `scripts/ci-local.sh` one time before you push.
 
 ## Writing style
 

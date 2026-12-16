@@ -9,6 +9,7 @@ import hmac
 import logging
 from collections import Counter
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request
@@ -17,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 
-from . import cloudflare, config, db, fetch, keyfile, keys, requestlog, static_files
+from . import clock, cloudflare, config, db, fetch, keyfile, keys, requestlog, static_files
 from .admin import auth, routers
 from .config import Settings
 from .params import ParamError, parse_scrape_params
@@ -132,6 +133,23 @@ def _env_label(request: Request, key: str) -> str | None:
     return None
 
 
+def _reserve(conn, key_id: int, month: str, quota: int) -> bool:
+    """Add 1 to the usage if the usage is below the quota. One statement, so no race."""
+    cursor = conn.execute(
+        "INSERT INTO key_usage (key_id, month, count) VALUES (?, ?, 1)"
+        " ON CONFLICT (key_id, month) DO UPDATE SET count = count + 1 WHERE count < ?",
+        (key_id, month, quota),
+    )
+    return cursor.rowcount == 1
+
+
+def _give_back(conn, key_id: int, month: str) -> None:
+    conn.execute(
+        "UPDATE key_usage SET count = count - 1 WHERE key_id = ? AND month = ? AND count > 0",
+        (key_id, month),
+    )
+
+
 @router.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -175,20 +193,34 @@ async def scrape(request: Request) -> Response:
             return error_response(429, "Too many concurrent requests")
         in_flight[key.id] += 1
     outcome = None
+    database = request.app.state.db
+    # A key with a quota reserves 1 unit before the fetch, so parallel requests
+    # cannot go past the quota. The unit goes back if the target did not answer.
+    reserved = None
     try:
+        if key is not None and key.monthly_quota is not None:
+            month = clock.month()
+            if not await database.write(
+                partial(_reserve, key_id=key.id, month=month, quota=key.monthly_quota)
+            ):
+                return error_response(401, f"Monthly API calls limit reached: {key.monthly_quota}")
+            reserved = month
         key_id = key.id if key else None
-        outcome = await run_scrape(p, headers, label, key_id, database=request.app.state.db)
+        outcome = await run_scrape(p, headers, label, key_id, database=database)
         return outcome.response
     finally:
         if key is not None:
             in_flight[key.id] -= 1
             # Only a target answer counts. The write is awaited, not queued.
-            if outcome is not None and outcome.answered:
-                try:
-                    await db.add_usage(request.app.state.db, key.id)
-                except Exception:
-                    # The caller still gets the target answer. The log has the id, not the key.
-                    log.exception("usage write failed key_id=%s", key.id)
+            answered = outcome is not None and outcome.answered
+            try:
+                if reserved and not answered:
+                    await database.write(partial(_give_back, key_id=key.id, month=reserved))
+                elif answered and not reserved:
+                    await db.add_usage(database, key.id)
+            except Exception:
+                # The caller still gets the target answer. The log has the id, not the key.
+                log.exception("usage write failed key_id=%s", key.id)
 
 
 # uvicorn serves this app: `pyscrap.app:app`.

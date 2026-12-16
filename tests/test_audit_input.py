@@ -1,15 +1,19 @@
-"""Crafted input gets a ScrapingBee 400 or the documented ignore, never a 500."""
+"""Crafted input, the owner password hash, the monthly quota and the admin body limit."""
 
 import asyncio
 import base64
 import hashlib
 import os
+import threading
+import time
+from functools import partial
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from pyscrap import db, owner
+from pyscrap import app as app_module
+from pyscrap import db, keys, owner
 from pyscrap.app import create_app
 from pyscrap.config import settings
 from pyscrap.extract import RuleError, extract
@@ -141,3 +145,36 @@ async def test_setup_runs_scrypt_in_the_scrypt_slots(database, monkeypatch):
         assert not task.done()
         app.state.scrypt_slots.release()
         assert (await task).status_code == 204
+
+
+def test_the_quota_holds_for_parallel_requests_and_a_failed_try_gives_it_back(app_client, target):
+    conn = db.connect(settings().db_path)
+    key = keys.create(conn, "a", quota=1)["key"]
+    usage = "SELECT COALESCE(SUM(count), 0) FROM key_usage"
+
+    def scrape(url: str) -> httpx.Response:
+        params = {"api_key": key, "url": url, "render_js": "false"}
+        return app_client.get("/api/v1/", params=params)
+
+    assert scrape("http://127.0.0.1:1/").status_code == 500
+    assert conn.execute(usage).fetchone()[0] == 0
+    first = threading.Thread(target=scrape, args=(f"{target.url}/hold",))
+    first.start()
+    while not any(r["path"] == "/hold" for r in target.requests):
+        time.sleep(0.01)
+    second = scrape(f"{target.url}/html")
+    target.hold.set()
+    first.join()
+    assert second.json() == {"message": "Monthly API calls limit reached: 1"}
+    assert [r["path"] for r in target.requests] == ["/hold"]
+    assert conn.execute(usage).fetchone()[0] == 1
+    conn.close()
+
+
+async def test_the_reservation_is_one_statement_that_stops_at_the_quota(database):
+    conn = db.connect(database.path)
+    key_id = keys.create(conn, "a", quota=1)["id"]
+    conn.close()
+    reserve = partial(app_module._reserve, key_id=key_id, month="2026-01", quota=1)
+    results = await asyncio.gather(*(database.write(reserve) for _ in range(5)))
+    assert sorted(results) == [False] * 4 + [True]

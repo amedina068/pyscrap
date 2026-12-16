@@ -8,8 +8,8 @@ const at = (id: number, more = {}) => ({ id, created_at: '2026-12-14T09:30:00Z',
 
 /** Answer each API path from this table. An unknown path gets an empty log page. */
 function serve(paths: Record<string, unknown>) {
-  const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(
-    paths[url.replace('/admin/api', '')] ?? { rows: [], next_before: null })))
+  const fetch = vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(
+    paths[url.replace('/admin/api', '')] ?? { rows: [], next_before: null }))))
   vi.stubGlobal('fetch', fetch)
   return fetch
 }

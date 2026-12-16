@@ -67,7 +67,7 @@ export function LogPage() {
   const searching = log.hasNextPage && log.data?.pages.at(-1)?.rows.length === 0 && !log.isError
   const { fetchNextPage, isFetchingNextPage } = log
   useEffect(() => {
-    if (searching && !isFetchingNextPage) fetchNextPage()
+    if (searching && !isFetchingNextPage) void fetchNextPage()
   }, [searching, isFetchingNextPage, fetchNextPage])
   // The Load more button goes away on the last page. Keep the keyboard focus in the list.
   const ended = paged && !log.hasNextPage
@@ -156,7 +156,7 @@ export function LogPage() {
       {log.hasNextPage && (
         <button type="button" disabled={isFetchingNextPage || searching} onClick={() => {
           setPaged(true)
-          fetchNextPage()
+          void fetchNextPage()
         }}>
           {searching ? 'Searching…' : isFetchingNextPage ? 'Loading…' : 'Load more'}
         </button>

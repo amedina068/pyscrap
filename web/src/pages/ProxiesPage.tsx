@@ -65,7 +65,7 @@ export function ProxiesPage() {
             </thead>
             <tbody>
               {list.data.map((proxy) => {
-                const testing = check.isPending && check.variables?.id === proxy.id
+                const testing = check.isPending && check.variables.id === proxy.id
                 return (
                   <tr key={proxy.id}>
                     <th scope="row">{proxy.label}</th>

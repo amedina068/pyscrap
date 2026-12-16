@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { setup, setupStatus, type ApiError } from '../api'
 import { useOnce } from '../useOnce'
 import { focusHeading, navigate } from '../useRoute'
@@ -47,7 +47,7 @@ export function SetupPage() {
     // The button is disabled during the request, so the focus goes back to the field.
     onError: () => field.current?.focus(),
   })
-  function submit(event: FormEvent) {
+  function submit(event: SubmitEvent) {
     event.preventDefault()
     const text = passwordProblem(password)
     setProblem(text)

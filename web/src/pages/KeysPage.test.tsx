@@ -60,7 +60,7 @@ test('the new key shows one time, selected, Escape keeps it, and the key and the
   fireEvent.click(await screen.findByRole('button', { name: 'Create key' }))
   type('Name', 'ci')
   fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-  const key = (await screen.findByLabelText('API key')) as HTMLInputElement
+  const key = (await screen.findByLabelText<HTMLInputElement>('API key'))
   expect(JSON.parse(fetch.mock.calls[1]![1].body)).toEqual({ name: 'ci', monthly_quota: null, max_concurrency: null })
   expect([key.value, key.readOnly, key.selectionStart, key.selectionEnd]).toEqual([KEY, true, 0, KEY.length])
   expect(key.hasAttribute('size')).toBe(false)
@@ -153,5 +153,5 @@ test('Cancel and Escape do not close the dialog while the key is in creation', a
   expect(cancel.getAttribute('aria-disabled')).toBe('true')
   fireEvent.click(cancel)
   escape()
-  expect(((await screen.findByLabelText('API key')) as HTMLInputElement).value).toBe(KEY)
+  expect((await screen.findByLabelText<HTMLInputElement>('API key')).value).toBe(KEY)
 })

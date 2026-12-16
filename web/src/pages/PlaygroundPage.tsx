@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { request, type ApiError } from '../api'
 
 type Params = Record<string, string | boolean>
@@ -74,7 +74,8 @@ function statusText(run: Run, seconds: number) {
   const { status, duration_ms, body } = run.result
   let reason = ''
   try {
-    const message = status >= 400 && JSON.parse(body).message
+    const error = status >= 400 ? (JSON.parse(body) as { message?: unknown } | null) : null
+    const message = error?.message
     if (typeof message === 'string') reason = `: ${message}`
   } catch { /* The body is not a pyscrap error. */ }
   return `Status ${status} in ${duration_ms} ms${reason}`
@@ -88,7 +89,7 @@ export function PlaygroundPage() {
   const seconds = useSeconds(busy ? run?.started : undefined)
   const [rulesBad, setRulesBad] = useState(false)
   const rules = useRef<HTMLTextAreaElement>(null)
-  const submit = (event: FormEvent<HTMLFormElement>) => {
+  const submit = (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = event.currentTarget.elements
     const field = (name: string) => form.namedItem(name) as HTMLInputElement
@@ -106,7 +107,7 @@ export function PlaygroundPage() {
     }
     const data = new FormData(event.currentTarget)
     const params: Params = {}
-    for (const [name, value] of data) if (String(value).trim()) params[name] = String(value).trim()
+    for (const [name, value] of data) if (typeof value === 'string' && value.trim()) params[name] = value.trim()
     for (const [name] of FLAGS) params[name] = data.has(name)
     start(client, params)
   }

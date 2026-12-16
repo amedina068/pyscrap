@@ -41,7 +41,7 @@ export async function request<T = void>(
     navigate(`/login?next=${next}${reason}`, true)
   }
   if (!response.ok) {
-    const error = await response.json().catch(() => null)
+    const error: unknown = await response.json().catch(() => null)
     const message = text(error, 'message') ?? `The server answered ${response.status}.`
     throw new ApiError(response.status, message, text(error, 'field') ?? '')
   }

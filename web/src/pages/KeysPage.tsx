@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { request, type ApiError } from '../api'
 import { Dialog } from '../components/Dialog'
 import { Time } from '../components/Time'
@@ -98,7 +98,7 @@ function CreateKey({ onClose }: { onClose: () => void }) {
     setError({ field, message })
     document.getElementById(`key-${field}`)?.focus()
   }
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     const numbers = ['monthly_quota', 'max_concurrency'] as const
     const bad = numbers.find((name) => form[name] && !/^[1-9]\d*$/.test(form[name]))
@@ -130,7 +130,7 @@ function CreateKey({ onClose }: { onClose: () => void }) {
   }
   // The app shows the key one time only, so Escape does not close it. Only Done closes it.
   // A close during the request would lose the key, so Cancel and Escape wait for the answer.
-  const cancel = create.data || create.isPending ? () => {} : onClose
+  const cancel = create.data || create.isPending ? () => { /* Wait. */ } : onClose
   return (
     <Dialog title={create.data ? 'Your new key' : 'Create key'} onClose={cancel}>
       {create.data ? (

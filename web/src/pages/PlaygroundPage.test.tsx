@@ -14,7 +14,7 @@ function slowFetch() {
   let finish: (response: Response) => void = () => {}
   const fetch = vi.fn<typeof globalThis.fetch>(() => new Promise((resolve) => (finish = resolve)))
   vi.stubGlobal('fetch', fetch)
-  return { fetch, finish: (body: unknown) => act(() => finish(new Response(JSON.stringify(body)))) }
+  return { fetch, finish: (body: unknown) => act(() => { finish(new Response(JSON.stringify(body))) }) }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -31,7 +31,7 @@ test('one run at a time, the body stays text, and the curl line uses YOUR_API_KE
   await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
   expect(sent(fetch)).toEqual({ url: 'https://example.com/a?b=1',
     extract_rules: `{"t": "it's"}`, render_js: true, block_resources: true, premium_proxy: true })
-  await finish({ status: 200, headers: { 'spb-cost': '5' }, duration_ms: 1500,
+  finish({ status: 200, headers: { 'spb-cost': '5' }, duration_ms: 1500,
     body: BODY, truncated: true, binary: false })
   expect((await screen.findByText(BODY)).tagName).toBe('PRE')
   expect(document.querySelector('img')).toBeNull()
@@ -56,11 +56,11 @@ test('Run keeps the focus, and the status announces the run every 10 s and the 4
   await waitFor(() => expect(status.textContent).toBe('Running…'))
   expect([run.textContent, run.getAttribute('aria-disabled')]).toEqual(['Running…', 'true'])
   expect(document.activeElement).toBe(run)
-  act(() => vi.advanceTimersByTime(9000))
+  act(() => { vi.advanceTimersByTime(9000) })
   expect(status.textContent).toBe('Running…')
-  act(() => vi.advanceTimersByTime(1000))
+  act(() => { vi.advanceTimersByTime(1000) })
   expect(status.textContent).toBe('Running… 10 s')
-  await finish({ status: 400, headers: {}, duration_ms: 10, truncated: false, binary: false,
+  finish({ status: 400, headers: {}, duration_ms: 10, truncated: false, binary: false,
     body: JSON.stringify({ message: 'the host 127.0.0.1 is not a public address' }) })
   await waitFor(() => expect(status.textContent)
     .toBe('Status 400 in 10 ms: the host 127.0.0.1 is not a public address'))
@@ -80,8 +80,8 @@ test('an API error goes to the status line', async () => {
 test('curly quotes and a bare domain run, and bad JSON shows at the field', async () => {
   const fetch = answers([200, { status: 200, headers: {}, duration_ms: 5, body: 'ok', truncated: false, binary: false }])
   renderWithClient(<PlaygroundPage />)
-  const url = screen.getByLabelText('URL') as HTMLInputElement
-  const rules = screen.getByLabelText('Extract rules (JSON)') as HTMLTextAreaElement
+  const url = screen.getByLabelText<HTMLInputElement>('URL')
+  const rules = screen.getByLabelText<HTMLTextAreaElement>('Extract rules (JSON)')
   type('URL', 'example.com')
   type('Extract rules (JSON)', '{title: h1}')
   fireEvent.click(screen.getByRole('button', { name: 'Run' }))
@@ -125,12 +125,12 @@ test('a return to the page during a run shows the run, blocks Run, and then show
   fireEvent.click(screen.getByRole('button', { name: 'Run' }))
   page(<h1>Keys</h1>)
   page(<PlaygroundPage />)
-  expect((screen.getByLabelText('URL') as HTMLInputElement).value).toBe('https://example.com')
+  expect(screen.getByLabelText<HTMLInputElement>('URL').value).toBe('https://example.com')
   const run = screen.getByRole('button', { name: 'Running…' })
   expect(run.getAttribute('aria-disabled')).toBe('true')
   fireEvent.click(run)
   expect(fetch).toHaveBeenCalledTimes(1)
-  await finish({ status: 200, headers: {}, duration_ms: 4100, body: 'done', truncated: false, binary: false })
+  finish({ status: 200, headers: {}, duration_ms: 4100, body: 'done', truncated: false, binary: false })
   await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Status 200 in 4100 ms'))
   expect(screen.getByText('done')).toBeTruthy()
   // A logout clears the query client. Then the old result does not show.
@@ -169,6 +169,6 @@ test('a finished run marks the cached log as stale', async () => {
   type('URL', 'https://example.com/')
   fireEvent.click(screen.getByRole('button', { name: 'Run' }))
   expect(client.getQueryState(['log', { label: '' }])?.isInvalidated).toBe(false)
-  await finish({ status: 200, headers: {}, duration_ms: 5, body: '', truncated: false, binary: false })
+  finish({ status: 200, headers: {}, duration_ms: 5, body: '', truncated: false, binary: false })
   await waitFor(() => expect(client.getQueryState(['log', { label: '' }])?.isInvalidated).toBe(true))
 })

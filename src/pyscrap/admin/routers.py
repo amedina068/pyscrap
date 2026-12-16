@@ -4,7 +4,7 @@ import asyncio
 from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from .. import owner
 from . import auth, keys, log, playground, proxies, setup
@@ -19,7 +19,9 @@ for module in (keys, log, playground, proxies):
 
 
 class LoginBody(BaseModel):
-    password: str = Field("", max_length=owner.MAX_PASSWORD)
+    # No max_length: it makes pydantic refuse a lone surrogate before the failure count.
+    # The body limit and the length check below keep scrypt away from a long password.
+    password: str = ""
 
 
 @public.post("/login")

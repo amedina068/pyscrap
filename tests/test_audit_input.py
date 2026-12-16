@@ -208,8 +208,13 @@ def test_an_admin_body_over_the_limit_gets_413(app_client, path, size, status, s
         assert response.headers["cache-control"] == "no-store"
 
 
-def test_the_login_password_and_the_setup_token_have_a_max_length(app_client):
-    login = app_client.post("/admin/api/login", json={"password": "x" * 1025}, headers=ORIGIN)
+def test_the_setup_token_has_a_max_length_and_a_long_password_never_runs_scrypt(
+    app_client, monkeypatch
+):
     setup = app_client.post("/admin/api/setup", json={"token": "x" * 129}, headers=ORIGIN)
-    assert (login.status_code, login.json()["field"]) == (422, "password")
     assert (setup.status_code, setup.json()["field"]) == (422, "token")
+    body = {"token": owner.new_token(settings().data_dir), "password": PASSWORD}
+    assert app_client.post("/admin/api/setup", json=body, headers=ORIGIN).status_code == 204
+    monkeypatch.setattr(owner, "verify_password", None)  # A call raises TypeError.
+    login = app_client.post("/admin/api/login", json={"password": "x" * 1025}, headers=ORIGIN)
+    assert login.json() == {"message": "Wrong password.", "field": "password"}

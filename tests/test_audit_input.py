@@ -1,14 +1,24 @@
 """Crafted input gets a ScrapingBee 400 or the documented ignore, never a 500."""
 
+import asyncio
+import base64
+import hashlib
+import os
+
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from pyscrap import db, owner
 from pyscrap.app import create_app
+from pyscrap.config import settings
 from pyscrap.extract import RuleError, extract
 from pyscrap.params import ParamError, parse_scrape_params
 
 URL = "https://example.com/"
 HTML = "<html><body><h1>Hi</h1></body></html>"
+PASSWORD = "twelve chars"
+ORIGIN = {"origin": "http://testserver"}
 
 
 @pytest.mark.parametrize("value", ["²", "١٢٣٤", "9" * 5000, "9" * 400, " 1500", "+1500"])
@@ -62,3 +72,72 @@ def test_the_route_never_answers_500_for_crafted_params(target, params, status):
     assert response.status_code == status
     if status == 400:
         assert set(response.json()) == {"message"}
+
+
+def old_hash(password: str) -> str:
+    """A hash with the scrypt params of pyscrap 0.1.0."""
+    salt = os.urandom(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    return f"scrypt$16384$8$1${base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
+
+
+def test_the_hash_uses_scrypt_n_2_17_and_an_old_hash_still_verifies():
+    stored = owner.hash_password(PASSWORD)
+    assert stored.split("$")[:4] == ["scrypt", "131072", "8", "1"]
+    assert owner.verify_password(PASSWORD, stored) and not owner.needs_rehash(stored)
+    old = old_hash(PASSWORD)
+    assert owner.verify_password(PASSWORD, old) and owner.needs_rehash(old)
+    assert not owner.verify_password("wrong password", old)
+
+
+def owner_app(database, password_hash: str | None = None):
+    app = create_app()
+    app.state.db = database
+    app.state.session_key = b"k" * 32
+    if password_hash:
+        conn = db.connect(database.path)
+        owner.create(conn, password_hash)
+        conn.close()
+    return app
+
+
+def client_of(app) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=app)
+    return httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=ORIGIN)
+
+
+async def test_a_good_login_with_an_old_hash_stores_a_new_hash(database):
+    old = old_hash(PASSWORD)
+    app = owner_app(database, old)
+    epoch = await database.read(owner.epoch)
+    async with client_of(app) as client:
+        wrong = await client.post("/admin/api/login", json={"password": "wrong password"})
+        assert wrong.status_code == 401
+        assert (await database.read(owner.credentials))[0] == old
+        good = await client.post("/admin/api/login", json={"password": PASSWORD})
+        assert good.status_code == 204
+    stored, new_epoch = await database.read(owner.credentials)
+    assert stored.split("$")[1] == "131072" and owner.verify_password(PASSWORD, stored)
+    assert new_epoch == epoch  # The rehash does not end the other sessions.
+
+
+def test_the_rehash_does_not_replace_a_newer_password(database):
+    conn = db.connect(database.path)
+    owner.create(conn, "scrypt$newer")
+    owner.replace_hash(conn, old=old_hash(PASSWORD), new=owner.hash_password(PASSWORD))
+    assert owner.credentials(conn)[0] == "scrypt$newer"
+    conn.close()
+
+
+async def test_setup_runs_scrypt_in_the_scrypt_slots(database, monkeypatch):
+    monkeypatch.setattr(owner, "hash_password", lambda password: "scrypt$fast")
+    app = owner_app(database)
+    body = {"token": owner.new_token(settings().data_dir), "password": PASSWORD}
+    async with client_of(app) as client:
+        for _ in range(2):
+            await app.state.scrypt_slots.acquire()
+        task = asyncio.create_task(client.post("/admin/api/setup", json=body))
+        await asyncio.sleep(0.3)
+        assert not task.done()
+        app.state.scrypt_slots.release()
+        assert (await task).status_code == 204

@@ -69,7 +69,7 @@ def test_setup_url_and_install_write_a_new_token(capsys):
 def test_the_hash_is_scrypt_with_a_16_byte_salt_and_verifies():
     stored = owner.hash_password("twelve chars")
     name, n, r, p, salt, _ = stored.split("$")
-    assert (name, n, r, p, len(base64.b64decode(salt))) == ("scrypt", "16384", "8", "1", 16)
+    assert (name, n, r, p, len(base64.b64decode(salt))) == ("scrypt", "131072", "8", "1", 16)
     assert stored != owner.hash_password("twelve chars")
     assert owner.verify_password("twelve chars", stored)
     assert not owner.verify_password("twelve chars!", stored)

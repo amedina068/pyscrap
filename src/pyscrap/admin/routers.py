@@ -1,6 +1,7 @@
 """The admin API routers. Only the routes of the public router work without a session."""
 
 import asyncio
+from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
@@ -33,9 +34,14 @@ async def login(body: LoginBody, request: Request) -> Response:
     stored, epoch = await request.app.state.db.read(owner.credentials)
     # The cheap checks come first, so a password of the wrong length never runs scrypt.
     ok = stored is not None and owner.MIN_PASSWORD <= len(body.password) <= owner.MAX_PASSWORD
+    new_hash = None
     if ok:
         async with request.app.state.scrypt_slots:
             ok = await asyncio.to_thread(owner.verify_password, body.password, stored)
+            if ok and owner.needs_rehash(stored):
+                new_hash = await asyncio.to_thread(owner.hash_password, body.password)
+    if new_hash:
+        await request.app.state.db.write(partial(owner.replace_hash, old=stored, new=new_hash))
     if not ok:
         text = auth.LAST_TRY if count == auth.MAX_FAILURES - 1 else auth.WRONG_PASSWORD
         raise HTTPException(401, auth.problem(text, "password"))

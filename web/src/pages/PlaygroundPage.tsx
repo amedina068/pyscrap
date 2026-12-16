@@ -52,6 +52,8 @@ function start(client: QueryClient, params: Params) {
   }
   request<Result>('/playground', { method: 'POST', body: params })
     .then((result) => end({ result }), (error: ApiError) => end({ error }))
+    // A run writes a log row, so the Log page must not show its cached rows.
+    .finally(() => client.invalidateQueries({ queryKey: ['log'] }))
 }
 
 /** The seconds since the start, in steps of 10, so that a screen reader is not interrupted each second. */

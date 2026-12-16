@@ -161,3 +161,14 @@ test('a run after a run, three times in a row and after a page change, shows eac
   expect(fetch).toHaveBeenCalledTimes(4)
   expect(sent(fetch, 2).url).toBe('https://example.com/other')
 })
+
+test('a finished run marks the cached log as stale', async () => {
+  const { finish } = slowFetch()
+  const { client } = renderWithClient(<PlaygroundPage />)
+  client.setQueryData(['log', { label: '' }], { pages: [], pageParams: [] })
+  type('URL', 'https://example.com/')
+  fireEvent.click(screen.getByRole('button', { name: 'Run' }))
+  expect(client.getQueryState(['log', { label: '' }])?.isInvalidated).toBe(false)
+  await finish({ status: 200, headers: {}, duration_ms: 5, body: '', truncated: false, binary: false })
+  await waitFor(() => expect(client.getQueryState(['log', { label: '' }])?.isInvalidated).toBe(true))
+})

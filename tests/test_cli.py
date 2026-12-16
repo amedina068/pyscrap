@@ -92,7 +92,7 @@ def test_a_read_only_parent_gets_a_fix_for_the_parent(monkeypatch, tmp_path, cap
     monkeypatch.setenv("PYSCRAP_DATA_DIR", str(parent / "data"))
     assert cli.main(["serve", "--json"]) == 1
     [problem] = json.loads(capsys.readouterr().out)["errors"]
-    assert problem["fix"].endswith(f"chown -R {os.getuid()} {parent}")
+    assert problem["fix"].endswith(f"install -d -m 700 -o {os.getuid()} {parent / 'data'}")
 
 
 def test_a_read_only_file_system_gets_the_mount_fix(monkeypatch, tmp_path):

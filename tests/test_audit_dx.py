@@ -1,6 +1,7 @@
 """Checks of the settings errors, the CLI help, and the developer and install docs."""
 
 import json
+import os
 
 import pytest
 from pydantic import ValidationError
@@ -64,3 +65,25 @@ def test_settings_keep_the_values_that_the_tests_and_the_docs_use(monkeypatch):
         monkeypatch.setenv(name, value)
     config = Settings(_env_file=None)
     assert (config.port, config.per_host_interval) == (0, 0)
+
+
+def test_a_missing_data_dir_gets_a_fix_that_does_not_chown_the_parent(monkeypatch, tmp_path):
+    parent = tmp_path / "ro"
+    parent.mkdir(mode=0o500)
+    data_dir = parent / "data"
+    try:
+        problem = cli.write_problem(data_dir)
+    finally:
+        parent.chmod(0o700)
+    assert "-R" not in problem["fix"] and f"chown {os.getuid()} {parent}" not in problem["fix"]
+    assert problem["fix"].endswith(f"sudo install -d -m 700 -o {os.getuid()} {data_dir}")
+
+
+def test_an_existing_data_dir_keeps_the_recursive_chown(tmp_path):
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(mode=0o500)
+    try:
+        problem = cli.write_problem(data_dir)
+    finally:
+        data_dir.chmod(0o700)
+    assert problem["fix"].endswith(f"sudo chown -R {os.getuid()} {data_dir}")

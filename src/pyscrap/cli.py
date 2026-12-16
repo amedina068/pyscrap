@@ -102,6 +102,9 @@ def write_problem(data_dir: Path) -> dict[str, str] | None:
     except OSError as exc:
         uid = os.getuid()
         fix = f"Give user {uid} write access, for example: sudo chown -R {uid} {folder}"
+        if folder != data_dir:
+            # Create only the data dir. A chown of the parent can change /home/<user> or /.
+            fix = f"Create the data dir for user {uid}: sudo install -d -m 700 -o {uid} {data_dir}"
         if exc.errno == errno.EROFS:
             fix = f"Mount {folder} read-write."
         return error(

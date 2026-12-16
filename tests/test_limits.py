@@ -126,10 +126,15 @@ def test_a_failed_usage_write_keeps_the_target_answer(
     app_client, conn, target, monkeypatch, caplog
 ):
     async def locked(database, key_id):
-        raise sqlite3.OperationalError("database is locked")
+        raise sqlite3.OperationalError("locked by http://u:p@example.com/?api_key=x\nsecond line")
 
     monkeypatch.setattr(db, "add_usage", locked)
     key = keys.create(conn, "a")["key"]
     assert scrape(app_client, key, f"{target.url}/html").status_code == 200
-    assert "usage write failed" in caplog.text
-    assert key not in caplog.text
+    # One redacted line with no traceback. The test client logs the request URL itself.
+    [record] = [r for r in caplog.records if r.name == "pyscrap" and r.levelname == "ERROR"]
+    message = record.getMessage()
+    assert message.startswith("usage write failed key_id=1: locked by http://")
+    assert record.exc_info is None
+    for secret in (key, "u:p", "api_key=x", "second line"):
+        assert secret not in message

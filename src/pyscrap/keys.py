@@ -8,6 +8,7 @@ import secrets
 import sqlite3
 import unicodedata
 from dataclasses import dataclass
+from typing import Any
 
 from . import clock
 
@@ -29,7 +30,7 @@ def _sha256(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def rows(conn: sqlite3.Connection, sql: str, args: tuple = ()) -> list[dict]:
+def rows(conn: sqlite3.Connection, sql: str, args: tuple[object, ...] = ()) -> list[dict[str, Any]]:
     cursor = conn.execute(sql, args)
     names = [column[0] for column in cursor.description]
     return [dict(zip(names, row, strict=True)) for row in cursor]
@@ -70,7 +71,7 @@ def _check(name: str, limits: dict[str, int | None]) -> None:
 
 def create(
     conn: sqlite3.Connection, name: str, quota: int | None = None, concurrency: int | None = None
-) -> dict:
+) -> dict[str, Any]:
     """Check the input, then store a new key. Only this result holds the full key."""
     name = name.strip()
     _check(name, {"monthly_quota": quota, "max_concurrency": concurrency})
@@ -80,11 +81,12 @@ def create(
         " VALUES (?, ?, ?, ?, ?, ?)",
         (name, key[:8], _sha256(key), quota, concurrency, clock.iso(clock.now())),
     ).lastrowid
-    return {**rows(conn, f"SELECT {COLUMNS} FROM api_keys WHERE id = ?", (key_id,))[0], "key": key}
+    sql = f"SELECT {COLUMNS} FROM api_keys WHERE id = ?"  # noqa: S608 (COLUMNS is a constant)
+    return {**rows(conn, sql, (key_id,))[0], "key": key}
 
 
-def list_keys(conn: sqlite3.Connection) -> list[dict]:
-    return rows(conn, f"SELECT {COLUMNS} FROM api_keys ORDER BY id")
+def list_keys(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    return rows(conn, f"SELECT {COLUMNS} FROM api_keys ORDER BY id")  # noqa: S608 (a constant)
 
 
 class UnknownKey(LookupError):
@@ -95,7 +97,7 @@ class AmbiguousKey(LookupError):
     pass
 
 
-def revoke(conn: sqlite3.Connection, ref: str) -> dict:
+def revoke(conn: sqlite3.Connection, ref: str) -> dict[str, Any]:
     """Revoke the one key with this id or prefix. Return the key as it was before.
 
     A ref of digits only is an id. Run this in one BEGIN IMMEDIATE transaction, for example
@@ -103,7 +105,8 @@ def revoke(conn: sqlite3.Connection, ref: str) -> dict:
     Raise UnknownKey when no key matches, and AmbiguousKey when two keys share the prefix.
     """
     column = "id" if ref.isascii() and ref.isdigit() else "prefix"
-    found = rows(conn, f"SELECT {COLUMNS} FROM api_keys WHERE {column} = ?", (ref,))
+    sql = f"SELECT {COLUMNS} FROM api_keys WHERE {column} = ?"  # noqa: S608 (both are constants)
+    found = rows(conn, sql, (ref,))
     if not found:
         raise UnknownKey(ref)
     if len(found) > 1:

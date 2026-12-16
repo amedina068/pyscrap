@@ -11,12 +11,12 @@ _ENC = r"%(?:25){0,2}"
 _SEP = rf"[?&;#]|{_ENC}(?:3F|26|23)"
 _END = rf'{_SEP}|"|,(?:\s|$)'
 _EQ = rf"=|{_ENC}3D"
-_PARAM = re.compile(rf"({_SEP})((?:(?!{_EQ}|{_SEP})\S)+)({_EQ})((?:(?!{_END})\S)*)", re.I)
+_PARAM = re.compile(rf"({_SEP})((?:(?!{_EQ}|{_SEP})\S)+)({_EQ})((?:(?!{_END})\S)*)", re.IGNORECASE)
 # Greedy up to the last @ before the path, like urlsplit, so a password with @ is hidden.
 _USERINFO = re.compile(r"(?<=://)[^/?#\s]+@")
 
 
-def _param(match: re.Match) -> str:
+def _param(match: re.Match[str]) -> str:
     name = match[2]
     for _ in range(3):
         name = unquote_plus(name)

@@ -28,7 +28,7 @@ BAD_ORIGIN = problem(
     "The Origin did not match the Host (a reverse proxy must pass the original Host header)."
 )
 BAD_HOST = problem("pyscrap does not accept this host name. Add the name to PYSCRAP_ALLOWED_HOSTS.")
-WRONG_PASSWORD = "Wrong password."
+WRONG_PASSWORD = "Wrong password."  # noqa: S105 (an error text, not a password)
 LAST_TRY = "Wrong password. One more wrong try blocks the login for 15 minutes."
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
 MAX_FAILURES = 5
@@ -66,7 +66,7 @@ def host_allowed(host: str, allowed_hosts: str) -> bool:
 
 
 def _schemes(request: Request) -> tuple[str, ...]:
-    """uvicorn applies X-Forwarded-Proto only from FORWARDED_ALLOW_IPS.
+    """Uvicorn applies X-Forwarded-Proto only from FORWARDED_ALLOW_IPS.
 
     A different value shows a proxy that pyscrap does not trust. Then the scheme is not known.
     """

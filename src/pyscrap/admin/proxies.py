@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, field_validator
 from pydantic_core import PydanticCustomError
 
-from .. import clock, config, fetch, keys, proxies
+from .. import clock, config, fetch, guard, keys, proxies
 from . import auth
 
 router = APIRouter()
@@ -87,16 +87,23 @@ def _url_errors() -> Iterator[None]:
 async def add(body: ProxyBody, request: Request) -> proxies.ProxyRow:
     with _url_errors():
         proxy_id = await proxies.add(
-            request.app.state.db, body.label, body.url or "", body.country, body.premium
+            request.app.state.db, body.label, body.url or "", body.country, premium=body.premium
         )
     return await _row(request, proxy_id)
 
 
 @router.put("/proxies/{proxy_id}")
 async def edit(proxy_id: auth.Id, body: ProxyChange, request: Request) -> proxies.ProxyRow:
-    args = (body.label, body.country, body.premium, body.enabled, body.url)
     with _url_errors():
-        await proxies.edit(request.app.state.db, proxy_id, *args)
+        await proxies.edit(
+            request.app.state.db,
+            proxy_id,
+            body.label,
+            body.country,
+            premium=body.premium,
+            enabled=body.enabled,
+            url=body.url,
+        )
     return await _row(request, proxy_id)
 
 
@@ -129,7 +136,7 @@ async def _check(proxy: fetch.Proxy, check_url: str) -> tuple[str | None, str | 
     """Return (exit IP, None) or (None, reason). fetch_http runs assert_public on check_url."""
     try:
         result = await fetch.fetch_http(check_url, {}, CHECK_TIMEOUT, proxy=proxy)
-    except fetch.ForbiddenTarget:
+    except guard.ForbiddenTarget:
         return None, "The proxy check URL is not a public address"
     except fetch.FetchError as exc:  # wrap_error already hid the password.
         if exc.kind == fetch.TIMEOUT:

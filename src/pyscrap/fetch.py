@@ -560,7 +560,8 @@ async def _guard_route(
             with contextlib.suppress(PlaywrightError):  # The page can be closed.
                 await route.abort()
         except asyncio.CancelledError:
-            pass  # The page closed, and PageCurl.close stopped the request.
+            if not curl.closed:  # Else the page closed, and PageCurl.close stopped the request.
+                raise
         return
     await route.continue_()
 
@@ -580,6 +581,7 @@ class PageCurl:
         self.slots = asyncio.Semaphore(self.PAGE_SLOTS)
         self.tasks: set[asyncio.Task] = set()
         self.failed: list[Exception] = []
+        self.closed = False
 
     async def send(self, url: str, headers: dict[str, str], method: str, data: bytes | None):
         task = asyncio.ensure_future(self._send(url, headers, method, data))
@@ -598,6 +600,7 @@ class PageCurl:
             self.slots.release()
 
     async def close(self) -> None:
+        self.closed = True
         tasks = list(self.tasks)
         for task in tasks:
             task.cancel()

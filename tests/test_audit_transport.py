@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import time
+from types import SimpleNamespace
 
 import pytest
 from curl_cffi import CurlError
@@ -219,3 +220,17 @@ async def test_only_a_playwright_error_reads_the_page_again():
     with pytest.raises(RuntimeError):
         await fetch._settled_content(page, time.monotonic() + 5)
     assert page.waits == []
+
+
+async def test_a_route_stops_on_a_cancel_only_after_its_page_closed(monkeypatch):
+    async def cancelled(*args) -> None:
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(fetch, "_curl_route", cancelled)
+    request = SimpleNamespace(resource_type="document", url="http://example.com/")
+    curl = fetch.PageCurl(time.monotonic() + 5, None)
+    args = (SimpleNamespace(request=request), False, None, {"x-a": "1"}, request.url, curl)
+    with pytest.raises(asyncio.CancelledError):
+        await fetch._guard_route(*args)
+    await curl.close()
+    await fetch._guard_route(*args)

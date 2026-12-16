@@ -29,7 +29,7 @@ The project pins `playwright==1.62.*` and `camoufox==0.5.9`. A new browser build
 
 ## Fast loop
 
-The full gate takes about 1 minute. While you change the code, use these shorter steps:
+The full gate takes 1 to 2 minutes. While you change the code, use these shorter steps:
 
 1. Lint and format: `uv run ruff check --fix && uv run ruff format`.
 2. Run the tests without browsers: `uv run pytest -q -m "not browser" -n auto`.

@@ -37,7 +37,10 @@ def extract(html: str, rules: dict[str, Any], base_url: str | None = None) -> di
     if not isinstance(rules, dict):
         raise RuleError("extract_rules must be a JSON object")
     root = Selector(text=html, base_url=base_url or "")
-    return _apply(root, rules)
+    try:
+        return _apply(root, rules)
+    except RecursionError:
+        raise RuleError("extract_rules is nested too deeply") from None
 
 
 def _apply(node: Selector, rules: dict[str, Any]) -> dict[str, Any]:
@@ -56,6 +59,9 @@ def _normalize(name: str, rule: Any) -> dict[str, Any]:
     if isinstance(rule, dict):
         if "selector" not in rule:
             raise RuleError(f"rule {name!r} has no selector")
+        for field in ("selector", "selector_type", "type"):
+            if field in rule and not isinstance(rule[field], str):
+                raise RuleError(f"rule {name!r} has a {field} that is not a string")
         return {
             "selector": rule["selector"],
             "selector_type": rule.get("selector_type", "auto"),
@@ -83,6 +89,8 @@ def _select(node: Selector, selector: str, selector_type: str) -> list[Selector]
         if is_xpath:
             return list(node.xpath(selector))
         found = list(node.css(selector))
+    except RecursionError:
+        raise
     except Exception as exc:  # parsel raises several exception types for a bad selector
         raise RuleError(f"selector {selector!r} is not valid: {exc}") from exc
 

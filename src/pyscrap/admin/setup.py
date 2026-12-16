@@ -4,7 +4,7 @@ import asyncio
 from functools import partial
 
 from fastapi import HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .. import config, owner
 from . import auth
@@ -12,7 +12,7 @@ from . import auth
 
 class SetupBody(BaseModel):
     # Defaults, so that a missing field gets the same answer as a wrong value.
-    token: str = ""
+    token: str = Field("", max_length=128)
     password: str = ""
 
 
@@ -40,7 +40,8 @@ async def setup(body: SetupBody, request: Request) -> Response:
         raise HTTPException(403, auth.problem(message, "token"))
     if message := owner.password_problem(body.password):
         raise HTTPException(422, auth.problem(message, "password"))
-    password_hash = await asyncio.to_thread(owner.hash_password, body.password)
+    async with request.app.state.scrypt_slots:
+        password_hash = await asyncio.to_thread(owner.hash_password, body.password)
     # Two requests can pass the read above. The write transaction lets only one add the owner.
     epoch = await database.write(partial(owner.create, password_hash=password_hash))
     if epoch is None:

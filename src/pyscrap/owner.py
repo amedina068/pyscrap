@@ -138,10 +138,26 @@ def _b64(raw: bytes) -> str:
     return base64.b64encode(raw).decode()
 
 
+# The OWASP minimum. One call needs 128 MiB of memory. The admin runs 2 calls at most.
+SCRYPT = {"n": 2**17, "r": 8, "p": 1}
+SCRYPT_MAXMEM = 256 * 1024 * 1024
+
+
 def hash_password(password: str) -> str:
     salt = os.urandom(16)
-    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
-    return f"scrypt$16384$8$1${_b64(salt)}${_b64(digest)}"
+    digest = hashlib.scrypt(password.encode(), salt=salt, maxmem=SCRYPT_MAXMEM, **SCRYPT)
+    params = "$".join(str(value) for value in SCRYPT.values())
+    return f"scrypt${params}${_b64(salt)}${_b64(digest)}"
+
+
+def needs_rehash(stored: str) -> bool:
+    """True when the stored hash has other scrypt params than hash_password."""
+    return stored.split("$")[1:4] != [str(value) for value in SCRYPT.values()]
+
+
+def replace_hash(conn: sqlite3.Connection, old: str, new: str) -> None:
+    """Store the new hash only if the owner still has the old hash. A newer password wins."""
+    conn.execute("UPDATE owner SET password_hash = ? WHERE password_hash = ?", (new, old))
 
 
 def verify_password(password: str, stored: str) -> bool:
@@ -152,7 +168,9 @@ def verify_password(password: str, stored: str) -> bool:
     try:
         _, n, r, p, salt, digest = stored.split("$")
         salt_raw = base64.b64decode(salt)
-        given = hashlib.scrypt(password.encode(), salt=salt_raw, n=int(n), r=int(r), p=int(p))
+        given = hashlib.scrypt(
+            password.encode(), salt=salt_raw, n=int(n), r=int(r), p=int(p), maxmem=SCRYPT_MAXMEM
+        )
         return hmac.compare_digest(given, base64.b64decode(digest))
     except (ValueError, OverflowError):
         return False

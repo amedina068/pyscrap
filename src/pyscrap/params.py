@@ -55,6 +55,11 @@ def _flag(value: str | None, default: bool) -> bool:
     return value.strip().lower() not in FALSY
 
 
+def _number(value: str) -> int | None:
+    """Return the value as a whole number, or None. Only ASCII digits count, up to 9 of them."""
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 9 else None
+
+
 def parse_scrape_params(params: Mapping[str, str]) -> ScrapeParams:
     """Return the checked params, or raise ParamError."""
     for name in UNSUPPORTED:
@@ -71,11 +76,11 @@ def parse_scrape_params(params: Mapping[str, str]) -> ScrapeParams:
     if params.get("extract_rules"):
         try:
             rules = json.loads(params["extract_rules"])
-        except json.JSONDecodeError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ParamError(f"extract_rules is not valid JSON: {exc}") from exc
 
-    wait = params.get("wait", "")
-    timeout = params.get("timeout", "")
+    wait = _number(params.get("wait", ""))
+    timeout = _number(params.get("timeout", ""))
     return ScrapeParams(
         url=url,
         rules=rules,
@@ -84,9 +89,9 @@ def parse_scrape_params(params: Mapping[str, str]) -> ScrapeParams:
         forward_headers=_flag(params.get("forward_headers"), False),
         block_resources=_flag(params.get("block_resources"), True),
         wait_for=params.get("wait_for") or None,
-        wait_ms=min(int(wait), 35000) if wait.isdigit() else 0,
+        wait_ms=min(wait, 35000) if wait is not None else 0,
         # A timeout below 1000 ms is ignored, so the default timeout applies.
-        timeout=int(timeout) / 1000 if timeout.isdigit() and int(timeout) >= 1000 else None,
+        timeout=timeout / 1000 if timeout is not None and timeout >= 1000 else None,
         country_code=params.get("country_code", "").lower(),
         premium_proxy=_flag(params.get("premium_proxy"), False),
     )

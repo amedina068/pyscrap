@@ -9,6 +9,7 @@ import hmac
 import logging
 from collections import Counter
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, Request
@@ -17,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 
-from . import cloudflare, config, db, fetch, keyfile, keys, requestlog, static_files
+from . import clock, cloudflare, config, db, fetch, keyfile, keys, requestlog, static_files
 from .admin import auth, routers
 from .config import Settings
 from .params import ParamError, parse_scrape_params
@@ -27,6 +28,9 @@ from .scrape import SANDBOX, error_response, run_scrape
 router = APIRouter()
 log = logging.getLogger("pyscrap")
 ADMIN_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+ADMIN_BODY_LIMIT = 64 * 1024
+PLAYGROUND_BODY_LIMIT = 4 * 1024 * 1024
+TOO_LARGE = "The request body is too large."
 
 
 def boot(settings: Settings) -> Path:
@@ -63,6 +67,33 @@ async def lifespan(app: FastAPI):
     app.state.db.close()
 
 
+def limit_admin_body(app):
+    """Answer 413 for an admin API body over the limit. Count the bytes as they arrive."""
+
+    async def middleware(scope, receive, send):
+        path = scope.get("path", "")
+        if scope["type"] != "http" or not path.startswith("/admin/api/"):
+            return await app(scope, receive, send)
+        limit = PLAYGROUND_BODY_LIMIT if path == "/admin/api/playground" else ADMIN_BODY_LIMIT
+        length = dict(scope["headers"]).get(b"content-length", b"0")
+        if not length.isdigit() or int(length) > limit:
+            return await JSONResponse(auth.problem(TOO_LARGE), 413)(scope, receive, send)
+        received = 0
+
+        async def counted():
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > limit:
+                # FastAPI passes an HTTPException from the body read to the admin handler.
+                raise HTTPException(413, auth.problem(TOO_LARGE))
+            return message
+
+        return await app(scope, counted, send)
+
+    return middleware
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Build the app. With no settings, each request reads the settings of the environment."""
     app = FastAPI(
@@ -75,6 +106,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.login_failures = {}
     # Each scrypt call holds a worker thread. The limit keeps threads free for the scrape API.
     app.state.scrypt_slots = asyncio.Semaphore(2)
+    # Before the http middleware, so that the 413 answer also gets the admin headers.
+    app.add_middleware(limit_admin_body)
     app.include_router(router)
     app.include_router(routers.public)
     app.include_router(routers.private)
@@ -132,6 +165,23 @@ def _env_label(request: Request, key: str) -> str | None:
     return None
 
 
+def _reserve(conn, key_id: int, month: str, quota: int) -> bool:
+    """Add 1 to the usage if the usage is below the quota. One statement, so no race."""
+    cursor = conn.execute(
+        "INSERT INTO key_usage (key_id, month, count) VALUES (?, ?, 1)"
+        " ON CONFLICT (key_id, month) DO UPDATE SET count = count + 1 WHERE count < ?",
+        (key_id, month, quota),
+    )
+    return cursor.rowcount == 1
+
+
+def _give_back(conn, key_id: int, month: str) -> None:
+    conn.execute(
+        "UPDATE key_usage SET count = count - 1 WHERE key_id = ? AND month = ? AND count > 0",
+        (key_id, month),
+    )
+
+
 @router.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -175,20 +225,34 @@ async def scrape(request: Request) -> Response:
             return error_response(429, "Too many concurrent requests")
         in_flight[key.id] += 1
     outcome = None
+    database = request.app.state.db
+    # A key with a quota reserves 1 unit before the fetch, so parallel requests
+    # cannot go past the quota. The unit goes back if the target did not answer.
+    reserved = None
     try:
+        if key is not None and key.monthly_quota is not None:
+            month = clock.month()
+            if not await database.write(
+                partial(_reserve, key_id=key.id, month=month, quota=key.monthly_quota)
+            ):
+                return error_response(401, f"Monthly API calls limit reached: {key.monthly_quota}")
+            reserved = month
         key_id = key.id if key else None
-        outcome = await run_scrape(p, headers, label, key_id, database=request.app.state.db)
+        outcome = await run_scrape(p, headers, label, key_id, database=database)
         return outcome.response
     finally:
         if key is not None:
             in_flight[key.id] -= 1
             # Only a target answer counts. The write is awaited, not queued.
-            if outcome is not None and outcome.answered:
-                try:
-                    await db.add_usage(request.app.state.db, key.id)
-                except Exception:
-                    # The caller still gets the target answer. The log has the id, not the key.
-                    log.exception("usage write failed key_id=%s", key.id)
+            answered = outcome is not None and outcome.answered
+            try:
+                if reserved and not answered:
+                    await database.write(partial(_give_back, key_id=key.id, month=reserved))
+                elif answered and not reserved:
+                    await db.add_usage(database, key.id)
+            except Exception:
+                # The caller still gets the target answer. The log has the id, not the key.
+                log.exception("usage write failed key_id=%s", key.id)
 
 
 # uvicorn serves this app: `pyscrap.app:app`.

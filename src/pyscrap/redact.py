@@ -1,6 +1,7 @@
 """Hide secrets in a URL or an error text before the request log stores it."""
 
 import re
+from typing import overload
 from urllib.parse import unquote_plus
 
 _SECRET_NAME = re.compile(r"key|token|secret|sig|password|auth", re.IGNORECASE)
@@ -25,6 +26,10 @@ def _param(match: re.Match[str]) -> str:
     return match[0]
 
 
+@overload
+def redact(text: str) -> str: ...
+@overload
+def redact(text: None) -> None: ...
 def redact(text: str | None) -> str | None:
     """Replace the userinfo and the values of secret query params with ***."""
     if text is None:

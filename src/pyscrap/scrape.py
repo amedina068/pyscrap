@@ -44,7 +44,7 @@ class Outcome:
 
 
 def _failed(status: int, message: str, kind: str, transport: str) -> Outcome:
-    message = redact(message) or ""  # The text can hold the URL of a redirect hop.
+    message = redact(message)  # The text can hold the URL of a redirect hop.
     return Outcome(error_response(status, message), False, kind, transport, message)
 
 

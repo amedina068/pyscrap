@@ -29,6 +29,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
+    "httpx2==2.18.1",
     "mypy>=2.5.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
@@ -97,8 +98,8 @@ markers = [
     "browser: needs Chromium and Camoufox. Skips when one is missing.",
     "real_scrypt: keeps the real scrypt cost. Other tests use a small cost.",
 ]
-# Camoufox warns about its fingerprint settings. The tests do not need the warning.
-filterwarnings = ["ignore::camoufox._warnings.LeakWarning"]
+# A warning fails the test. Camoufox warns about its fingerprint settings, which the tests do not need.
+filterwarnings = ["error", "ignore::camoufox._warnings.LeakWarning"]
 
 [tool.coverage.run]
 branch = true

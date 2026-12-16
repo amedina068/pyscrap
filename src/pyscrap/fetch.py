@@ -454,7 +454,7 @@ async def fetch_browser(
                 page = await within(deadline, TIMEOUT, context.new_page)
                 response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
                 await page_steps(page, deadline, wait_for, wait_ms)
-                html = await _settled_content(page)
+                html = await _settled_content(page, deadline)
                 content = encode_page(html)
                 await _check_final_url(page.url, url, proxy, deadline)
                 initial_status = await _first_status(response)
@@ -644,14 +644,14 @@ async def guard_web_socket(ws: WebSocketRoute, proxy: Proxy | None = None) -> No
     ws.connect_to_server()
 
 
-async def _settled_content(page) -> str:
+async def _settled_content(page, deadline: float) -> str:
     # A page that redirects with JavaScript can be in the middle of a
     # navigation when the content is read. Wait for it, then try again.
     for _ in range(5):
         try:
             return await page.content()
-        except Exception:
-            await page.wait_for_load_state("load")
+        except PlaywrightError:
+            await page.wait_for_load_state("load", timeout=ms_left(deadline))
     return await page.content()
 
 

@@ -6,6 +6,7 @@ import time
 
 import pytest
 from curl_cffi import CurlError
+from playwright.async_api import Error as PlaywrightError
 
 from pyscrap import egress, fetch, guard
 from pyscrap.config import settings
@@ -191,3 +192,30 @@ async def test_a_failed_browser_close_still_stops_playwright(monkeypatch):
         await fetch.close_browser()
     assert calls == ["browser", "playwright"]
     assert fetch._browser is None and fetch._playwright is None
+
+
+class NavigatingPage:
+    def __init__(self, error: Exception) -> None:
+        self.error, self.waits = error, []
+
+    async def content(self) -> str:
+        raise self.error
+
+    async def wait_for_load_state(self, state: str, timeout: float) -> None:
+        self.waits.append(timeout)
+
+
+async def test_a_page_that_keeps_navigating_waits_only_until_the_deadline():
+    page = NavigatingPage(PlaywrightError("navigating"))
+    with pytest.raises(PlaywrightError):
+        await fetch._settled_content(page, time.monotonic() + 5)
+    assert len(page.waits) == 5 and all(0 < ms <= 5000 for ms in page.waits)
+    with pytest.raises(fetch.FetchError):
+        await fetch._settled_content(page, time.monotonic() - 1)
+
+
+async def test_only_a_playwright_error_reads_the_page_again():
+    page = NavigatingPage(RuntimeError("a bug"))
+    with pytest.raises(RuntimeError):
+        await fetch._settled_content(page, time.monotonic() + 5)
+    assert page.waits == []

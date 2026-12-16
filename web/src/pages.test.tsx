@@ -29,7 +29,7 @@ test('setup removes the token, blocks a short password, and goes to Keys', async
   expect(location.search).toBe('')
   expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Set up pyscrap' }))
   await screen.findByLabelText('Owner password')
-  expect(fetch.mock.calls[0][0]).toBe('/admin/api/setup/status?token=abc')
+  expect(fetch.mock.calls[0]![0]).toBe('/admin/api/setup/status?token=abc')
   submit('Owner password', 'a'.repeat(11), 'Save password')
   expect(screen.getByRole('alert').textContent).toMatch('too short')
   expectLinked('Owner password')
@@ -41,7 +41,7 @@ test('setup removes the token, blocks a short password, and goes to Keys', async
   expect(screen.getByLabelText('Owner password').getAttribute('type')).toBe('text')
   submit('Owner password', 'a'.repeat(12), 'Save password')
   await waitFor(() => expect(location.pathname).toBe('/keys'))
-  const body = JSON.parse(fetch.mock.calls[1][1].body)
+  const body = JSON.parse(fetch.mock.calls[1]![1].body)
   expect(body).toEqual({ token: 'abc', password: 'a'.repeat(12) })
   expect(sessionStorage.length).toBe(0)
 })
@@ -63,7 +63,7 @@ test('a reload of the setup page keeps the form', async () => {
   const fetch = answers(TOKEN_OK)
   renderWithClient(<SetupPage />)
   expect(await screen.findByLabelText('Owner password')).toBeTruthy()
-  expect(fetch.mock.calls[0][0]).toBe('/admin/api/setup/status?token=abc')
+  expect(fetch.mock.calls[0]![0]).toBe('/admin/api/setup/status?token=abc')
 })
 
 test('a used link shows the server message and no form', async () => {

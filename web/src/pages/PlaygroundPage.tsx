@@ -27,7 +27,7 @@ const RULES_ERROR = 'Extract rules (JSON) is not valid JSON. Put each name and t
   'for example {"title": "h1"}.'
 // A phone keyboard can type curly quotes. JSON and CSS need straight quotes.
 const STRAIGHT: Record<string, string> = { '“': '"', '”': '"', '‘': "'", '’': "'" }
-const straight = (text: string) => text.replace(/[“”‘’]/g, (quote) => STRAIGHT[quote])
+const straight = (text: string) => text.replace(/[“”‘’]/g, (quote) => STRAIGHT[quote] ?? quote)
 // The off values stop a phone from changing the text.
 const PLAIN = { autoCapitalize: 'off', autoCorrect: 'off', autoComplete: 'off', spellCheck: false }
 

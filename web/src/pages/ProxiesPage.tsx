@@ -177,7 +177,7 @@ function ProxyForm({ proxy, onClose }: { proxy: Proxy | null; onClose: Close }) 
 }
 
 type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
-  name: string; label: string; hint?: string; error: ApiError | null
+  name: string; label: string; hint?: string | undefined; error: ApiError | null
 }
 
 /** A labelled input. The API error of this field shows under it and marks it invalid. */

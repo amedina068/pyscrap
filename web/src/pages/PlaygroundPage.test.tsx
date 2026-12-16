@@ -8,7 +8,7 @@ import { PlaygroundPage } from './PlaygroundPage'
 const BODY = '<img src=x onerror=alert(1)>'
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 const sent = (fetch: { mock: { calls: unknown[][] } }, call = 0) =>
-  JSON.parse((fetch.mock.calls[call][1] as RequestInit).body as string)
+  JSON.parse((fetch.mock.calls[call]![1] as RequestInit).body as string)
 /** Make fetch wait until the test calls finish(). */
 function slowFetch() {
   let finish: (response: Response) => void = () => {}
@@ -87,7 +87,7 @@ test('curly quotes and a bare domain run, and bad JSON shows at the field', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Run' }))
   expect(fetch).not.toHaveBeenCalled()
   expect(rules.getAttribute('aria-invalid')).toBe('true')
-  const error = document.getElementById(rules.getAttribute('aria-describedby')!.split(' ')[1])!
+  const error = document.getElementById(rules.getAttribute('aria-describedby')!.split(' ')[1]!)!
   expect(error.textContent).toMatch(/^Extract rules \(JSON\) is not valid JSON\./)
   expect(document.activeElement).toBe(rules)
   type('Extract rules (JSON)', '{“title”: “h1”}')

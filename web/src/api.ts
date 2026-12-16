@@ -7,8 +7,12 @@ export const queryClient = new QueryClient({ defaultOptions: { queries: { retry:
 
 /** The one error shape of the admin API. Status 0 means that the server did not answer. */
 export class ApiError extends Error {
-  constructor(readonly status: number, message: string, readonly field = '') {
+  readonly status: number
+  readonly field: string
+  constructor(status: number, message: string, field = '') {
     super(message)
+    this.status = status
+    this.field = field
   }
 }
 
@@ -24,8 +28,7 @@ export async function request<T = void>(
     response = await fetch(`/admin/api${path}`, {
       method,
       credentials: 'same-origin',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     })
   } catch {
     throw new ApiError(0, 'Cannot reach the server.')

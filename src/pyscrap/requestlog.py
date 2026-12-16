@@ -22,10 +22,21 @@ log = logging.getLogger("pyscrap")
 QUEUE_SIZE = 10_000
 BATCH_SIZE = 100
 BATCH_WINDOW = 1.0  # seconds that a batch stays open after its first row
-COLUMNS = (
-    "created_at, key_id, key_label, host, url, render_js, transport, proxy_id, status, kind,"
-    " duration_ms, bytes, error"
-).split(", ")
+COLUMNS = [
+    "created_at",
+    "key_id",
+    "key_label",
+    "host",
+    "url",
+    "render_js",
+    "transport",
+    "proxy_id",
+    "status",
+    "kind",
+    "duration_ms",
+    "bytes",
+    "error",
+]
 # Stdlib SQLite has no DELETE ... LIMIT, so the purge deletes by id.
 PURGE_CHUNK = 5000
 PURGE = (

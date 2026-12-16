@@ -22,7 +22,7 @@ class PlaygroundResult(TypedDict):
     binary: bool
 
 
-def _text(value: str | int | float | bool) -> str:
+def _text(value: str | float | bool) -> str:
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 

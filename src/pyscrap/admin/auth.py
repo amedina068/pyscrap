@@ -66,7 +66,7 @@ def host_allowed(host: str, allowed_hosts: str) -> bool:
 
 
 def _schemes(request: Request) -> tuple[str, ...]:
-    """uvicorn applies X-Forwarded-Proto only from FORWARDED_ALLOW_IPS.
+    """Uvicorn applies X-Forwarded-Proto only from FORWARDED_ALLOW_IPS.
 
     A different value shows a proxy that pyscrap does not trust. Then the scheme is not known.
     """

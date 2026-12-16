@@ -39,8 +39,15 @@ RUN playwright install --with-deps chromium \
 # Camoufox goes to the cache of the user that runs it. The fpgen model goes to
 # fpgen/data in the venv, and Camoufox writes a stamp there at each launch.
 RUN install -d -o pyscrap -g pyscrap /app/.venv/lib/python3.13/site-packages/fpgen/data
+# camoufox in uv.lock pairs with one browser build, and `camoufox fetch` installs that build.
+# The check pins the build and the sha256 of its download. If a camoufox update changes
+# the build, the image build stops here. Then set both values to the new build.
+ARG CAMOUFOX_BUILD=158.0.1-beta.41
+ARG CAMOUFOX_SHA256=3f2eb1d0451fa58e45e43e55f5e6181565069791ae60c0574f0ceb1f01341c33
 USER pyscrap
-RUN camoufox fetch
+RUN camoufox fetch \
+    && grep -q "\"sha256\":\"$CAMOUFOX_SHA256\"" \
+        /home/pyscrap/.cache/camoufox/browsers/official/"$CAMOUFOX_BUILD"-*/version.json
 USER root
 
 COPY README.md LICENSE ./

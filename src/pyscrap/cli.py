@@ -9,6 +9,7 @@ import asyncio
 import errno
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -19,6 +20,8 @@ from importlib.metadata import version
 from pathlib import Path
 
 import uvicorn
+from pydantic import ValidationError
+from pydantic_settings import SettingsError
 
 from . import clock, db, keyfile, keys, owner
 from .config import Settings, settings
@@ -41,25 +44,35 @@ def _whole_number(value: str) -> int:
         raise argparse.ArgumentTypeError(f"Use a whole number, not {value!r}.") from None
 
 
+SETTINGS_HELP = "Settings come from PYSCRAP_* environment variables. See README.md, Settings."
+EXIT_CODES = "Exit codes: 0 success, 1 failed, 2 bad input, 3 conflict."
+
+
 def _parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", help="print one JSON object on stdout")
-    parser = _Parser(prog="pyscrap")
+    parser = _Parser(prog="pyscrap", epilog=f"{SETTINGS_HELP} {EXIT_CODES}")
     commands = parser.add_subparsers(dest="command")
-    commands.add_parser("serve", parents=[common], help="run the API server (the default)")
-    commands.add_parser("status", parents=[common], help="show the state of this install")
-    doctor = commands.add_parser("doctor", parents=[common], help="check this install")
+
+    def add(name: str, summary: str) -> argparse.ArgumentParser:
+        return commands.add_parser(
+            name, parents=[common], help=summary, description=summary, epilog=SETTINGS_HELP
+        )
+
+    add("serve", "run the API server (the default)")
+    add("status", "show the state of this install")
+    doctor = add("doctor", "check this install")
     doctor.add_argument("--fix", action="store_true", help="create the data dir and secrets")
-    create = commands.add_parser("key:create", parents=[common], help="create an API key")
+    create = add("key:create", "create an API key")
     create.add_argument("--name", required=True, help="a label for the key, 1 to 100 characters")
     create.add_argument("--quota", type=_whole_number, help="requests in one UTC month")
     create.add_argument("--concurrency", type=_whole_number, help="requests in flight at one time")
-    commands.add_parser("key:list", parents=[common], help="list the API keys")
-    revoke = commands.add_parser("key:revoke", parents=[common], help="revoke an API key")
+    add("key:list", "list the API keys")
+    revoke = add("key:revoke", "revoke an API key")
     revoke.add_argument("ref", help="the id or the 8-character prefix of the key")
-    commands.add_parser("setup-url", parents=[common], help="print a new setup URL")
-    commands.add_parser("install", parents=[common], help="prepare this install for an owner")
-    commands.add_parser("owner:reset", parents=[common], help="remove the owner, end the sessions")
+    add("setup-url", "print a new setup URL")
+    add("install", "prepare this install for an owner")
+    add("owner:reset", "remove the owner, end the sessions")
     return parser
 
 
@@ -99,6 +112,9 @@ def write_problem(data_dir: Path) -> dict[str, str] | None:
     except OSError as exc:
         uid = os.getuid()
         fix = f"Give user {uid} write access, for example: sudo chown -R {uid} {folder}"
+        if folder != data_dir:
+            # Create only the data dir. A chown of the parent can change /home/<user> or /.
+            fix = f"Create the data dir for user {uid}: sudo install -d -m 700 -o {uid} {data_dir}"
         if exc.errno == errno.EROFS:
             fix = f"Mount {folder} read-write."
         return error(
@@ -445,6 +461,20 @@ COMMANDS = {
 }
 
 
+def setting_problems(exc: ValidationError | SettingsError) -> list[dict[str, str]]:
+    """Name the variable of each bad setting. Do not show the value, because it can be a key."""
+    fix = "See the Settings table in README.md."
+    if isinstance(exc, SettingsError):
+        # pydantic-settings parses only the list settings as JSON.
+        field = re.search(r'field "(\w+)"', str(exc))
+        name = f"PYSCRAP_{field[1].upper()}" if field else "A PYSCRAP_ variable"
+        return [error("bad_setting", f'{name}: Use a JSON list, for example ["<key>"].', fix)]
+    return [
+        error("bad_setting", f"PYSCRAP_{str(item['loc'][0]).upper()}: {item['msg']}.", fix)
+        for item in exc.errors()
+    ]
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     try:
@@ -453,4 +483,8 @@ def main(argv: list[str] | None = None) -> int:
         command = next((arg for arg in argv if arg in COMMANDS), "")
         fix = f"Run pyscrap {command} --help." if command else "Run pyscrap --help."
         return emit(command, "--json" in argv, {}, [error("bad_input", str(exc), fix)], 2)
+    try:
+        settings()
+    except (ValidationError, SettingsError) as exc:
+        return emit(args.command, args.json, {}, setting_problems(exc), 2)
     return COMMANDS[args.command](args)

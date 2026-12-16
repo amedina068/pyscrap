@@ -12,6 +12,11 @@ services:
     stop_grace_period: 30s
     # The browsers need more than the default 64 MB of /dev/shm.
     shm_size: 1gb
+    # The limits fit one Chromium and one Camoufox at the default concurrency.
+    mem_limit: 3g
+    pids_limit: 1024
+    tmpfs:
+      - /tmp:size=512m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
 

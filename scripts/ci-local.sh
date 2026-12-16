@@ -15,11 +15,13 @@ missing() {
 uv lock --check
 uv run ruff check
 uv run ruff format --check
-uv run pytest -q -m "not browser"
+uv run pytest -q -m "not browser" -n auto
 
 # The admin web app. If node is missing, the Python gate still runs.
 if command -v npm >/dev/null; then
   (cd web && npm ci --no-audit --no-fund && npm run lint && npm test && npm run build)
+  # A known advisory in a runtime dependency stops the gate. Dev-only advisories do not.
+  (cd web && npm audit --omit=dev)
   # The admin JS must be less than 150 KB gzip in total.
   node - <<'JS'
 const fs = require('node:fs')

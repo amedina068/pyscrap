@@ -81,7 +81,8 @@ start_container() {
   confirm "Run $IMAGE on http://127.0.0.1:8080?"
   run docker run -d --name "$NAME" --restart unless-stopped --stop-timeout 30 \
     -p 127.0.0.1:8080:8080 -v pyscrap:/data \
-    --shm-size=1g --cap-drop ALL --security-opt no-new-privileges "$IMAGE"
+    --shm-size=1g --cap-drop ALL --security-opt no-new-privileges \
+    --memory 3g --pids-limit 1024 --tmpfs /tmp:size=512m "$IMAGE"
 }
 
 # Fail at once with the last log lines when the container does not run.

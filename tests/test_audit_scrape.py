@@ -100,3 +100,20 @@ async def test_a_wait_for_the_host_turn_ends_at_the_request_deadline(monkeypatch
     assert outcome.response.status_code == 500
     assert (outcome.answered, outcome.kind) == (False, fetch.TIMEOUT)
     assert outcome.error == "The target did not answer in 1 s"
+
+
+async def test_the_http_path_gets_the_request_deadline(monkeypatch, target):
+    seen = {}
+    real = scrape.cloudflare.fetch_plain
+
+    async def fetch_plain(*args, **kwargs):
+        seen.update(kwargs)
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(scrape.cloudflare, "fetch_plain", fetch_plain)
+    params = parse_scrape_params({"url": f"{target.url}/html", "render_js": "false"})
+    began = time.monotonic()
+    outcome = await scrape.run_scrape(params, {}, "env:1", database=None)
+    assert outcome.response.status_code == 200
+    # The fetch gets the deadline of the request. It does not start a new full timeout.
+    assert began < seen["deadline"] <= time.monotonic() + settings().timeout

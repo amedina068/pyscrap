@@ -134,7 +134,9 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
     try:
         await fetch.wait_turn(host, deadline)
         if transport == "http":
-            result = await cloudflare.fetch_plain(p.url, host, headers, timeout, proxy)
+            result = await cloudflare.fetch_plain(
+                p.url, host, headers, timeout, proxy, deadline=deadline
+            )
         elif transport == "camoufox":
             result = await cloudflare.browse(p.url, headers, deadline, **page_options)
         else:

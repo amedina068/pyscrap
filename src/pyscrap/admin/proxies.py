@@ -5,7 +5,7 @@ import json
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import asdict
+from typing import TypedDict
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, field_validator
@@ -18,6 +18,13 @@ router = APIRouter()
 CHECK_TIMEOUT = 15.0
 AUTH_FAILED = "Proxy authentication failed"
 SAVE_CHECK = "UPDATE proxies SET last_check_at = ?, last_check_ok = ?, last_check_error = ?, last_exit_ip = ?, last_check_latency_ms = ? WHERE id = ?"
+
+
+class CheckResult(TypedDict):
+    ok: bool
+    exit_ip: str | None
+    latency_ms: int
+    reason: str | None
 
 
 class ProxyBody(BaseModel):
@@ -56,16 +63,16 @@ def _missing(proxy_id: int) -> HTTPException:
     return HTTPException(404, f"No proxy has the id {proxy_id}.")
 
 
-async def _row(request: Request, proxy_id: int) -> dict:
+async def _row(request: Request, proxy_id: int) -> proxies.ProxyRow:
     for row in await proxies.list_proxies(request.app.state.db):
         if row.id == proxy_id:
-            return asdict(row)
+            return row
     raise _missing(proxy_id)
 
 
 @router.get("/proxies")
-async def list_all(request: Request) -> list[dict]:
-    return [asdict(row) for row in await proxies.list_proxies(request.app.state.db)]
+async def list_all(request: Request) -> list[proxies.ProxyRow]:
+    return await proxies.list_proxies(request.app.state.db)
 
 
 @contextmanager
@@ -77,7 +84,7 @@ def _url_errors() -> Iterator[None]:
 
 
 @router.post("/proxies", status_code=201)
-async def add(body: ProxyBody, request: Request) -> dict:
+async def add(body: ProxyBody, request: Request) -> proxies.ProxyRow:
     with _url_errors():
         proxy_id = await proxies.add(
             request.app.state.db, body.label, body.url or "", body.country, body.premium
@@ -86,7 +93,7 @@ async def add(body: ProxyBody, request: Request) -> dict:
 
 
 @router.put("/proxies/{proxy_id}")
-async def edit(proxy_id: auth.Id, body: ProxyChange, request: Request) -> dict:
+async def edit(proxy_id: auth.Id, body: ProxyChange, request: Request) -> proxies.ProxyRow:
     args = (body.label, body.country, body.premium, body.enabled, body.url)
     with _url_errors():
         await proxies.edit(request.app.state.db, proxy_id, *args)
@@ -100,7 +107,7 @@ async def delete(proxy_id: auth.Id, request: Request) -> None:
 
 
 @router.post("/proxies/{proxy_id}/test")
-async def test(proxy_id: auth.Id, request: Request) -> dict:
+async def test(proxy_id: auth.Id, request: Request) -> CheckResult:
     """Fetch proxy_check_url through the proxy. Store and return the result, never the body."""
     database = request.app.state.db
     try:

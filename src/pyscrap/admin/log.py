@@ -1,5 +1,6 @@
 """The log API: keyset pages of request_log and the key labels."""
 
+from typing import TypedDict
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Query, Request
@@ -11,6 +12,28 @@ router = APIRouter()
 PAGE = 50
 # A filter with two or more parts can match no row in millions. It reads one id window.
 WINDOW = 100_000
+
+
+class LogRow(TypedDict):
+    id: int
+    created_at: str
+    key_id: int | None
+    key_label: str
+    host: str
+    url: str
+    render_js: int
+    transport: str
+    proxy_id: int | None
+    status: int
+    kind: str
+    duration_ms: int
+    bytes: int
+    error: str | None
+
+
+class LogPage(TypedDict):
+    rows: list[LogRow]
+    next_before: int | None
 
 
 def query(before=None, label="", host="", errors=False, floor=None) -> tuple[str, list]:
@@ -33,7 +56,7 @@ async def page(
     label: str = "",
     host: str = "",
     errors: bool = False,
-) -> dict:
+) -> LogPage:
     host = _host(host)
     return await request.app.state.db.read(lambda conn: _page(conn, before, label, host, errors))
 
@@ -48,7 +71,7 @@ def _host(text: str) -> str:
     return (name or "").rstrip(".")
 
 
-def _page(conn, before: int | None, label: str, host: str, errors: bool) -> dict:
+def _page(conn, before: int | None, label: str, host: str, errors: bool) -> LogPage:
     floor = None
     if sum(map(bool, (label, host, errors))) > 1:
         top = (

@@ -140,3 +140,18 @@ test('revoke needs a confirm, sends one request, announces the result and moves 
   expect(fetch).toHaveBeenCalledTimes(3)
   expect(fetch.mock.calls[1]).toEqual(['/admin/api/keys/1/revoke', expect.objectContaining({ method: 'POST' })])
 })
+
+test('Cancel and Escape do not close the dialog while the key is in creation', async () => {
+  const fetch = answers([200, []])
+  slow(fetch, 201, { ...row, key: KEY })
+  renderWithClient(<KeysPage />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Create key' }))
+  type('Name', 'ci')
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  await screen.findByRole('button', { name: 'Creating…' })
+  const cancel = screen.getByRole('button', { name: 'Cancel' })
+  expect(cancel.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(cancel)
+  escape()
+  expect(((await screen.findByLabelText('API key')) as HTMLInputElement).value).toBe(KEY)
+})

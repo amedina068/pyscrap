@@ -129,8 +129,10 @@ function CreateKey({ onClose }: { onClose: () => void }) {
     )
   }
   // The app shows the key one time only, so Escape does not close it. Only Done closes it.
+  // A close during the request would lose the key, so Cancel and Escape wait for the answer.
+  const cancel = create.data || create.isPending ? () => {} : onClose
   return (
-    <Dialog title={create.data ? 'Your new key' : 'Create key'} onClose={create.data ? () => {} : onClose}>
+    <Dialog title={create.data ? 'Your new key' : 'Create key'} onClose={cancel}>
       {create.data ? (
         <>
           <NewKey value={create.data.key} />
@@ -146,7 +148,9 @@ function CreateKey({ onClose }: { onClose: () => void }) {
             <button type="submit" aria-disabled={create.isPending || undefined}>
               {create.isPending ? 'Creating…' : 'Create'}
             </button>
-            <button type="button" onClick={onClose}>Cancel</button>
+            <button type="button" aria-disabled={create.isPending || undefined} onClick={cancel}>
+              Cancel
+            </button>
           </div>
         </form>
       )}

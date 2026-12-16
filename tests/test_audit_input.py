@@ -85,6 +85,7 @@ def old_hash(password: str) -> str:
     return f"scrypt$16384$8$1${base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
 
 
+@pytest.mark.real_scrypt
 def test_the_hash_uses_scrypt_n_2_17_and_an_old_hash_still_verifies():
     stored = owner.hash_password(PASSWORD)
     assert stored.split("$")[:4] == ["scrypt", "131072", "8", "1"]
@@ -110,6 +111,7 @@ def client_of(app) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=transport, base_url="http://testserver", headers=ORIGIN)
 
 
+@pytest.mark.real_scrypt
 async def test_a_good_login_with_an_old_hash_stores_a_new_hash(database):
     old = old_hash(PASSWORD)
     app = owner_app(database, old)
@@ -125,6 +127,7 @@ async def test_a_good_login_with_an_old_hash_stores_a_new_hash(database):
     assert new_epoch == epoch  # The rehash does not end the other sessions.
 
 
+@pytest.mark.real_scrypt
 def test_the_rehash_does_not_replace_a_newer_password(database):
     conn = db.connect(database.path)
     owner.create(conn, "scrypt$newer")

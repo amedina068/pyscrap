@@ -58,6 +58,7 @@ A client of the ScrapingBee HTML API changes only the base URL and the key. The 
 | `screenshot`, `screenshot_full_page`, `screenshot_selector`, `js_scenario`, `json_response`, `session_id`, `own_proxy`, `stealth_proxy`, `ai_query`, `ai_extract_rules` | 400 when the value is not empty, `0`, `false`, `no` or `off` |
 | `cookies`, `device`, `window_width`, `window_height`, `block_ads`, `return_page_source`, `transparent_status_code`, `custom_google`, and any other param | Ignored. No error. |
 
+- `wait` and `timeout` take ASCII digits only. pyscrap ignores a value with other characters or with more than 9 digits.
 - A flag with no value or an empty value gets its default. A flag is false for `0`, `false`, `no` and `off`. Every other value counts as true, for example `render_js=maybe`.
 - An ignored param has no effect, so the page can differ from the ScrapingBee page.
 - `render_js` and `block_resources` are on by default, as in ScrapingBee.
@@ -98,7 +99,7 @@ After the setup, open `http://localhost:8080/login` and log in with the owner pa
 
 Create keys on the Keys page or with `pyscrap key:create --name <name> [--quota N] [--concurrency N]`. pyscrap stores only a hash of each key. A key can have a monthly quota (UTC months) and a limit of requests in flight (`max_concurrency`).
 
-Usage counts only a request that the target answered, with any status. The quota check comes before the fetch, and the count comes after it. Thus parallel requests can go past the quota. With `max_concurrency` set, the overshoot is less than `max_concurrency`. With no `max_concurrency`, the overshoot has no limit.
+Usage counts only a request that the target answered, with any status. A key with a quota reserves one request before the fetch. If the target does not answer, pyscrap gives the request back. Thus parallel requests cannot go past the quota. A request in flight shows in the usage.
 
 You can also set keys in the environment: `PYSCRAP_API_KEYS='["<a long random key>"]'`. Env keys have no quota and no concurrency limit. pyscrap does not hash env keys, so anyone who can read the environment can read them. Use long random values.
 

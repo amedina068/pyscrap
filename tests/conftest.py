@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from fixtures.target import TargetServer
 from playwright.async_api import async_playwright
 
-from pyscrap import clock, cloudflare, fetch
+from pyscrap import clock, cloudflare, fetch, owner
 from pyscrap.app import create_app
 from pyscrap.config import Settings, settings
 from pyscrap.db import Database, migrate
@@ -65,6 +65,16 @@ def pytest_collection_modifyitems(config, items):
         pytest.exit(f"{reason}. PYSCRAP_REQUIRE_BROWSERS=1 makes this an error.", returncode=1)
     for item in browser_items:
         item.add_marker(pytest.mark.skip(reason=reason))
+
+
+@pytest.fixture(autouse=True)
+def fast_scrypt(request, monkeypatch):
+    """Use a small scrypt cost. Tests marked real_scrypt keep the real cost.
+
+    The real cost (N=2^17) takes up to 1.6 s for each hash on a busy machine.
+    """
+    if request.node.get_closest_marker("real_scrypt") is None:
+        monkeypatch.setattr(owner, "SCRYPT", {"n": 2**10, "r": 8, "p": 1})
 
 
 @pytest.fixture(autouse=True)

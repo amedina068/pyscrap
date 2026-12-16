@@ -2,6 +2,7 @@ import base64
 import json
 import stat
 
+import pytest
 import uvicorn
 from fixtures.cli import run
 
@@ -66,6 +67,7 @@ def test_setup_url_and_install_write_a_new_token(capsys):
     assert code == 3 and out["errors"][0]["code"] == "owner_exists"
 
 
+@pytest.mark.real_scrypt
 def test_the_hash_is_scrypt_with_a_16_byte_salt_and_verifies():
     stored = owner.hash_password("twelve chars")
     name, n, r, p, salt, _ = stored.split("$")

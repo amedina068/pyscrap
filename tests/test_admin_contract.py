@@ -1,5 +1,7 @@
 """The admin API schema. scripts/api-types.sh makes the web app types from it."""
 
+from pathlib import Path
+
 from pyscrap.admin import routers
 
 
@@ -36,3 +38,9 @@ def test_the_new_key_answer_has_the_key_and_no_usage():
 def test_the_setup_status_leaves_out_the_token_fields_without_a_token(app_client):
     app_client.headers.update({"origin": "http://testserver"})
     assert app_client.get("/admin/api/setup/status").content == b'{"needs_setup":true}'
+
+
+def test_the_gate_fails_when_the_web_types_are_old():
+    gate = (Path(__file__).parents[1] / "scripts" / "ci-local.sh").read_text()
+    assert "scripts/api-types.sh\n" in gate
+    assert "git diff --exit-code -- web/src/api-types.ts" in gate

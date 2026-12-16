@@ -19,7 +19,14 @@ uv run pytest -q -m "not browser" -n auto
 
 # The admin web app. If node is missing, the Python gate still runs.
 if command -v npm >/dev/null; then
-  (cd web && npm ci --no-audit --no-fund && npm run lint && npm test && npm run build)
+  (cd web && npm ci --no-audit --no-fund)
+  # The admin web types must match the admin routes.
+  scripts/api-types.sh
+  if ! git diff --exit-code -- web/src/api-types.ts; then
+    echo "ci-local: web/src/api-types.ts is old. Run scripts/api-types.sh and commit the file." >&2
+    exit 1
+  fi
+  (cd web && npm run lint && npm test && npm run build)
   # A known advisory in a runtime dependency stops the gate. Dev-only advisories do not.
   (cd web && npm audit --omit=dev)
   # The admin JS must be less than 150 KB gzip in total.

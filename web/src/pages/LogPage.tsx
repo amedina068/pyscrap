@@ -1,12 +1,10 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { request } from '../api'
+import type { LogPage as Page, LogRow as Row } from '../api-types'
 import { TableScroll } from '../components/TableScroll'
 import { Time } from '../components/Time'
 
-type Row = { id: number; created_at: string; key_label: string; host: string; status: number
-  kind: string; duration_ms: number; error: string | null }
-type Page = { rows: Row[]; next_before: number | null }
 type Filters = { label: string; host: string; errors: boolean }
 
 const PHRASES: Record<number, string> = { 301: 'Moved Permanently', 302: 'Found',

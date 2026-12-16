@@ -58,13 +58,14 @@ async def test_a_cold_browser_launch_ends_at_the_request_deadline(monkeypatch, m
 
     monkeypatch.setattr(module, "_get_browser", cold_launch)
     started = time.monotonic()
+    if module is fetch:
+        call = fetch.fetch_browser(
+            "http://example.com/", {}, started + 0.5, None, 0, block_resources=False
+        )
+    else:
+        call = cloudflare.browse("http://example.com/", {}, started + 0.5)
     with pytest.raises(fetch.FetchError):
-        if module is fetch:
-            await fetch.fetch_browser(
-                "http://example.com/", {}, started + 0.5, None, 0, block_resources=False
-            )
-        else:
-            await cloudflare.browse("http://example.com/", {}, started + 0.5)
+        await call
     assert time.monotonic() - started < 1.5
     release.set()  # The launch goes on for the next request.
     await asyncio.sleep(0.01)

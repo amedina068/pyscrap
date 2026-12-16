@@ -35,7 +35,8 @@ async def writer(database):
 
 
 async def until(check) -> None:
-    while not check():
+    # The checks read plain state that sets no event, so poll it.
+    while not check():  # noqa: ASYNC110
         await asyncio.sleep(0.01)
 
 
@@ -138,8 +139,7 @@ def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch
 async def test_a_cancelled_scrape_writes_one_row(writer, target):
     p = parse_scrape_params({"url": f"{target.url}/hold", "render_js": "false"})
     task = asyncio.create_task(run_scrape(p, {}, "env:1", database=None))
-    while not target.requests:
-        await asyncio.sleep(0.01)
+    await until(lambda: target.requests)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

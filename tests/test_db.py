@@ -43,7 +43,7 @@ async def test_failed_write_rolls_back(database):
         conn.execute("INSERT INTO t VALUES (1)")
         raise ValueError("stop")
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"^stop$"):
         await database.write(insert_then_fail)
     count = await database.read(lambda conn: conn.execute("SELECT count(*) FROM t").fetchone()[0])
     assert count == 0

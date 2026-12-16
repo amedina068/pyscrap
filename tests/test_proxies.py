@@ -106,7 +106,7 @@ async def test_pick_filters_by_class_and_country_and_takes_turns(database):
     assert (await proxies.pick(database, True, "")).id == premium
     assert (await proxies.pick(database, True, "de")).url == URL
     with pytest.raises(
-        proxies.PoolError, match="^No proxy matches premium_proxy=false country_code=de$"
+        proxies.PoolError, match=r"^No proxy matches premium_proxy=false country_code=de$"
     ):
         await proxies.pick(database, False, "de")
 

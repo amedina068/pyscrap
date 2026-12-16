@@ -102,6 +102,7 @@ def test_a_missing_browser_skips_unless_the_browsers_are_required(tmp_path, requ
         env=env,
         capture_output=True,
         text=True,
+        check=False,
     )
     assert "browser not found: Chromium" in run.stdout + run.stderr
     assert (run.returncode != 0, "skipped" in run.stdout) == (required, not required), run.stdout

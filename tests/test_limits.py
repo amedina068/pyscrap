@@ -93,7 +93,7 @@ async def test_an_exception_or_a_cancel_releases_the_slot(conn, database, monkey
     transport = httpx.ASGITransport(app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         # The sandbox middleware turns a cancel into an other error.
-        with pytest.raises(BaseException):  # noqa: B017
+        with pytest.raises(BaseException):  # noqa: B017, PT011
             await client.get("/api/v1/", params={"api_key": key["key"], "url": "http://a.test/"})
     assert app.state.in_flight[key["id"]] == 0
 

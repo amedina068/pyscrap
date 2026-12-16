@@ -33,7 +33,7 @@ def test_a_wait_or_timeout_that_is_not_ascii_digits_is_ignored(value):
 
 @pytest.mark.parametrize("rules", ["[" * 100_000, "1" * 5000, '{"t": ' * 100_000])
 def test_extract_rules_that_json_cannot_read_are_a_param_error(rules):
-    with pytest.raises(ParamError, match="^extract_rules is not valid JSON: "):
+    with pytest.raises(ParamError, match=r"^extract_rules is not valid JSON: "):
         parse_scrape_params({"url": URL, "extract_rules": rules})
 
 
@@ -48,7 +48,7 @@ def test_extract_rules_that_json_cannot_read_are_a_param_error(rules):
     ],
 )
 def test_a_rule_field_that_is_not_a_string_is_a_rule_error(rule):
-    with pytest.raises(RuleError, match="^rule 't' "):
+    with pytest.raises(RuleError, match=r"^rule 't' "):
         extract(HTML, {"t": rule})
 
 
@@ -56,7 +56,7 @@ def test_rules_nested_too_deep_are_a_rule_error():
     rules: dict = {"t": "h1"}
     for _ in range(2000):
         rules = {"t": {"selector": "body", "output": rules}}
-    with pytest.raises(RuleError, match="^extract_rules is nested too deeply$"):
+    with pytest.raises(RuleError, match=r"^extract_rules is nested too deeply$"):
         extract(HTML, rules)
 
 

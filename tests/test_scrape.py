@@ -41,7 +41,7 @@ def test_bearer_key_passes_and_the_api_key_param_wins():
 
 
 @pytest.mark.parametrize(
-    "params, status",
+    ("params", "status"),
     [
         ({"url": "{t}/html"}, 200),
         ({"url": "{t}/html", "extract_rules": '{"t": "h1"}'}, 200),
@@ -74,7 +74,7 @@ MODES = [("false", False), pytest.param("true", False, marks=BROWSER)]
 MODES += [pytest.param("true", True, marks=BROWSER)]  # curl sends the target requests.
 
 
-@pytest.mark.parametrize("render_js, forward", MODES)
+@pytest.mark.parametrize(("render_js", "forward"), MODES)
 def test_a_redirect_gives_the_first_status_and_one_resolved_url_form(target, render_js, forward):
     hop = quote("/redirect?to=" + quote(target.url, safe=""), safe="")
     params = {"api_key": TEST_KEY, "url": f"{target.url}/redirect?to={hop}", "render_js": render_js}
@@ -99,7 +99,9 @@ async def test_a_curl_error_is_one_short_line_in_the_body_and_the_log():
     body, logged = await scrape_error("http://127.0.0.1:1/")
     assert body == logged
     assert body.startswith("The target could not be read: curl: (7) Failed to connect")
-    assert "\n" not in body and "curl.se" not in body and "Failed to perform" not in body
+    assert "\n" not in body
+    assert "curl.se" not in body
+    assert "Failed to perform" not in body
 
 
 def test_a_playwright_error_keeps_only_its_first_line():
@@ -144,5 +146,6 @@ def test_a_bad_wait_for_selector_gives_400_and_costs_nothing(target):
     params = {"api_key": TEST_KEY, "url": f"{target.url}/html", "wait_for": "p:::bad"}
     with TestClient(create_app()) as client:
         response = client.get("/api/v1/", params=params)
-    assert response.status_code == 400 and response.headers["Spb-cost"] == "0"
+    assert response.status_code == 400
+    assert response.headers["Spb-cost"] == "0"
     assert response.json() == {"message": "wait_for 'p:::bad' is not a valid selector"}

@@ -61,7 +61,7 @@ def test_rules_nested_too_deep_are_a_rule_error():
 
 
 @pytest.mark.parametrize(
-    "params, status",
+    ("params", "status"),
     [
         ({"wait": "²", "timeout": "²"}, 200),
         ({"timeout": "9" * 400}, 200),
@@ -89,9 +89,11 @@ def old_hash(password: str) -> str:
 def test_the_hash_uses_scrypt_n_2_17_and_an_old_hash_still_verifies():
     stored = owner.hash_password(PASSWORD)
     assert stored.split("$")[:4] == ["scrypt", "131072", "8", "1"]
-    assert owner.verify_password(PASSWORD, stored) and not owner.needs_rehash(stored)
+    assert owner.verify_password(PASSWORD, stored)
+    assert not owner.needs_rehash(stored)
     old = old_hash(PASSWORD)
-    assert owner.verify_password(PASSWORD, old) and owner.needs_rehash(old)
+    assert owner.verify_password(PASSWORD, old)
+    assert owner.needs_rehash(old)
     assert not owner.verify_password("wrong password", old)
 
 
@@ -123,7 +125,8 @@ async def test_a_good_login_with_an_old_hash_stores_a_new_hash(database):
         good = await client.post("/admin/api/login", json={"password": PASSWORD})
         assert good.status_code == 204
     stored, new_epoch = await database.read(owner.credentials)
-    assert stored.split("$")[1] == "131072" and owner.verify_password(PASSWORD, stored)
+    assert stored.split("$")[1] == "131072"
+    assert owner.verify_password(PASSWORD, stored)
     assert new_epoch == epoch  # The rehash does not end the other sessions.
 
 
@@ -193,7 +196,7 @@ def chunks(size: int):
 
 @pytest.mark.parametrize("streamed", [False, True])
 @pytest.mark.parametrize(
-    "path, size, status",
+    ("path", "size", "status"),
     [
         ("/admin/api/login", 64 * 1024 + 1024, 413),
         ("/admin/api/setup", 64 * 1024 + 1024, 413),

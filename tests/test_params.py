@@ -58,7 +58,7 @@ HOST = "The URL has a host that is not valid"
 
 
 @pytest.mark.parametrize(
-    "url, message",
+    ("url", "message"),
     [
         ("http://127.0.0.1:18084\\@example.com/", BAD_CHAR),
         ("http://169.254.169.254\\@example.com/latest/meta-data/", BAD_CHAR),

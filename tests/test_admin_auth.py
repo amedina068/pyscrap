@@ -34,7 +34,9 @@ def logout(client):
 
 def test_login_sets_a_strict_http_only_cookie_for_7_days(owned):
     cookie = login(owned).headers["set-cookie"]
-    assert "HttpOnly" in cookie and "SameSite=strict" in cookie and "Max-Age=604800" in cookie
+    assert "HttpOnly" in cookie
+    assert "SameSite=strict" in cookie
+    assert "Max-Age=604800" in cookie
     assert "Secure" not in cookie
     assert logout(owned).status_code == 204
 
@@ -168,7 +170,8 @@ def test_the_limiter_keeps_10000_clients():
     failures = {}
     for n in range(10_001):
         auth.add_failure(failures, str(n))
-    assert len(failures) == 10_000 and "0" not in failures
+    assert len(failures) == 10_000
+    assert "0" not in failures
 
 
 def test_admin_answers_have_one_error_shape_and_no_store(app_client, caplog):
@@ -176,7 +179,8 @@ def test_admin_answers_have_one_error_shape_and_no_store(app_client, caplog):
     body = {"token": 1, "password": "secret password"}
     invalid = app_client.post("/admin/api/setup", json=body, headers=ORIGIN)
     assert invalid.json() == {"message": "Input should be a valid string", "field": "token"}
-    assert invalid.status_code == 422 and "secret password" not in caplog.text + invalid.text
+    assert invalid.status_code == 422
+    assert "secret password" not in caplog.text + invalid.text
     assert invalid.headers["cache-control"] == "no-store"
     assert invalid.headers["referrer-policy"] == "no-referrer"
     assert app_client.get("/admin/api/nope").json() == {"message": "Not Found", "field": ""}
@@ -216,7 +220,8 @@ def test_two_apps_on_two_event_loops_each_limit_scrypt(owned, monkeypatch):
     calls = count_scrypt(monkeypatch)
     with TestClient(create_app()) as second:
         rounds = [asyncio.run(ten_wrong_logins(app)) for app in (owned.app, second.app)]
-    assert rounds == [[401] * 5 + [429] * 5] * 2 and (len(calls), max(calls)) == (10, 2)
+    assert rounds == [[401] * 5 + [429] * 5] * 2
+    assert (len(calls), max(calls)) == (10, 2)
 
 
 async def login_from(app, ip: str, password: str = "wrong password") -> int:

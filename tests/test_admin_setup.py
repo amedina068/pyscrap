@@ -38,7 +38,8 @@ def test_a_token_from_setup_url_in_a_second_process_works_at_once(app_client, tm
     token = parse_qs(urlsplit(url).query)["token"][0]
     assert post(app_client, token).status_code == 204
     second = post(app_client, token)
-    assert second.status_code == 409 and second.json()["field"] == "token"
+    assert second.status_code == 409
+    assert second.json()["field"] == "token"
 
 
 def test_an_expired_old_or_empty_token_is_refused(app_client, frozen_clock):

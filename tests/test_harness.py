@@ -86,8 +86,18 @@ def test_a_missing_browser_skips_unless_the_browsers_are_required(tmp_path, requ
     if required:
         env["PYSCRAP_REQUIRE_BROWSERS"] = "1"
     run = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-m", "browser"]
-        + ["tests/compat/test_compat_api.py"],
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-rs",
+            "-p",
+            "no:cacheprovider",
+            "-m",
+            "browser",
+            "tests/compat/test_compat_api.py",
+        ],
         cwd=ROOT,
         env=env,
         capture_output=True,

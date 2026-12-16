@@ -150,7 +150,8 @@ async def test_an_unexpected_error_hides_the_proxy_password(database, target, mo
     p = parse_scrape_params({"url": f"{target.url}/html"})
     outcome = await run_scrape(p, {}, "env:1", database=database)
     assert (outcome.response.status_code, outcome.transport) == (500, "camoufox")
-    assert PASSWORD not in outcome.error and PASSWORD.encode() not in outcome.response.body
+    assert PASSWORD not in outcome.error
+    assert PASSWORD.encode() not in outcome.response.body
 
 
 def test_a_scrape_goes_through_the_picked_proxy(app_client, database, target, forward_proxy):

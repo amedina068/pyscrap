@@ -4,7 +4,7 @@ from pyscrap.redact import redact
 
 
 @pytest.mark.parametrize(
-    "text, expected",
+    ("text", "expected"),
     [
         ("https://example.com/a?api_key=S3NT&q=1", "https://example.com/a?api_key=***&q=1"),
         ("https://u:pw@example.com/?X-Sig=a&AUTH=b", "https://***@example.com/?X-Sig=***&AUTH=***"),
@@ -23,7 +23,7 @@ def test_secret_values_and_userinfo_become_stars(text, expected):
 
 
 @pytest.mark.parametrize(
-    "text, secret",
+    ("text", "secret"),
     [
         ("https://example.com/?next=https://y/?token=S4", "S4"),
         ("https://example.com/?a=1?token=S12", "S12"),
@@ -38,4 +38,5 @@ def test_secret_values_and_userinfo_become_stars(text, expected):
     ],
 )
 def test_hard_cases_keep_no_secret(text, secret):
-    assert secret not in redact(text) and "***" in redact(text)
+    assert secret not in redact(text)
+    assert "***" in redact(text)

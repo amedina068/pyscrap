@@ -88,7 +88,8 @@ def test_text_skips_script_and_html_is_outer():
         },
     )
     assert out["desc"] == "Hello world"
-    assert out["ld"][0].startswith("<script") and '"sku": "1"' in out["ld"][0]
+    assert out["ld"][0].startswith("<script")
+    assert '"sku": "1"' in out["ld"][0]
     assert out["ld_text"] == ""
 
 

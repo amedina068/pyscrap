@@ -95,7 +95,7 @@ async def test_close_stops_the_writer_and_closes_every_read_connection(tmp_path)
             conn.execute("SELECT 1")
 
 
-@pytest.mark.parametrize("code, busy", [(5, True), (261, True), (517, True), (6, False)])
+@pytest.mark.parametrize(("code", "busy"), [(5, True), (261, True), (517, True), (6, False)])
 def test_wal_switch_retries_every_busy_code(code, busy):
     # 261 is SQLITE_BUSY_RECOVERY and 517 is SQLITE_BUSY_SNAPSHOT. 6 is SQLITE_LOCKED.
     error = sqlite3.OperationalError("database is locked")

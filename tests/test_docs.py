@@ -37,7 +37,8 @@ def test_params_table_matches_the_code():
     assert rows["Supported"] == code_params() - POOL
     assert rows["Select"] == POOL
     assert rows["400"] == set(UNSUPPORTED)
-    assert rows["Ignored"] and rows["Ignored"].isdisjoint(code_params() | set(UNSUPPORTED))
+    assert rows["Ignored"]
+    assert rows["Ignored"].isdisjoint(code_params() | set(UNSUPPORTED))
 
 
 def test_every_docker_run_of_the_image_gives_the_browsers_shared_memory():
@@ -90,7 +91,8 @@ def test_the_nginx_block_passes_the_host_and_outlasts_the_scrape_timeout():
     ]:
         assert line in block
     assert int(re.search(r"PYSCRAP_TIMEOUT` \| `(\d+)`", README)[1]) < 150
-    assert "Caddy" in section and "reverse_proxy 127.0.0.1:8080" in section
+    assert "Caddy" in section
+    assert "reverse_proxy 127.0.0.1:8080" in section
 
 
 def test_the_changelog_says_that_only_the_400_row_returns_400():
@@ -98,7 +100,8 @@ def test_the_changelog_says_that_only_the_400_row_returns_400():
         x for x in (ROOT / "CHANGELOG.md").read_text().splitlines() if "**Scrape API**" in x
     )
     assert "Other ScrapingBee features return 400" not in line
-    assert "README 400 row" in line and "Other params are ignored" in line
+    assert "README 400 row" in line
+    assert "Other params are ignored" in line
 
 
 def section(text: str, heading: str) -> str:
@@ -141,13 +144,15 @@ def test_the_status_table_lists_the_json_errors_of_unknown_routes(app_client):
 def test_the_readme_describes_each_admin_page_and_the_login_url():
     labels = re.findall(r"label: '(\w+)'", (ROOT / "web/src/App.tsx").read_text())
     pages = section(README, "Admin pages")
-    assert labels and all(f"**{label}**" in pages for label in labels)
+    assert labels
+    assert all(f"**{label}**" in pages for label in labels)
     assert "http://localhost:8080/login" in pages
 
 
 def test_the_docs_give_the_password_rule_and_the_setup_url_rule():
     rule = f"{owner.MIN_PASSWORD} to {owner.MAX_PASSWORD} characters"
-    assert rule in README and "only spaces" in README
+    assert rule in README
+    assert "only spaces" in README
     install = (ROOT / "INSTALL.md").read_text()
     for text in (README, install):
         assert "older setup URL stops working" in text

@@ -69,11 +69,12 @@ def test_a_redirect_to_another_host_drops_the_forwarded_headers(target, other):
     [last] = sent(target, "/html")
     assert (first["authorization"], last["x-trace"]) == ("Bearer secret", "t1")
     [hop] = sent(other, "/redirect")
-    assert "authorization" not in hop and "x-trace" not in hop
+    assert "authorization" not in hop
+    assert "x-trace" not in hop
 
 
 @pytest.mark.parametrize(
-    "url, same",
+    ("url", "same"),
     [
         ("https://Example.com/a", True),
         ("https://example.com:443/b", True),
@@ -100,7 +101,8 @@ def test_a_page_sends_the_forwarded_headers_only_to_the_target_host(
     response = scrape(f"{site}/embed?src={cdn}/script.js", "true")
     assert response.status_code == 200
     [script] = sent(other, "/script.js")
-    assert "authorization" not in script and "x-trace" not in script
+    assert "authorization" not in script
+    assert "x-trace" not in script
     [page] = sent(target, "/embed")
     # Camoufox runs no Playwright route while its service workers are off, so it forwards nothing.
     expected = (None, None) if browser == "camoufox" else ("Bearer secret", "t1")
@@ -113,7 +115,8 @@ def test_a_browser_redirect_to_another_host_drops_the_forwarded_headers(target, 
     [first] = sent(target, "/redirect")
     assert (first["authorization"], first["x-trace"]) == ("Bearer secret", "t1")
     [hop] = sent(other, "/html")
-    assert "authorization" not in hop and "x-trace" not in hop
+    assert "authorization" not in hop
+    assert "x-trace" not in hop
 
 
 MODES = ["false", pytest.param("true", marks=pytest.mark.browser)]
@@ -162,7 +165,8 @@ def test_a_browser_redirect_on_the_same_origin_drops_the_forwarded_headers(targe
     [first] = sent(target, "/redirect")
     assert first["authorization"] == "Bearer secret"
     [page] = sent(target, "/html")
-    assert "authorization" not in page and "x-trace" not in page
+    assert "authorization" not in page
+    assert "x-trace" not in page
 
 
 @pytest.mark.browser
@@ -170,7 +174,8 @@ def test_camoufox_sends_no_forwarded_header_to_a_redirect_host(target, other):
     cloudflare.mark_stealth_host("127.0.0.1")
     assert scrape(f"{target.url}/redirect?to={other.url}/html", "true").status_code == 200
     [hop] = sent(other, "/html")
-    assert "authorization" not in hop and "x-trace" not in hop
+    assert "authorization" not in hop
+    assert "x-trace" not in hop
 
 
 @pytest.fixture
@@ -209,7 +214,8 @@ def form():
 def test_a_form_post_to_the_target_origin_keeps_its_body(form):
     url, posts = form
     response = scrape(f"{url}/", "true", wait_for="#echo")
-    assert response.status_code == 200 and "a=b+c" in response.text
+    assert response.status_code == 200
+    assert "a=b+c" in response.text
     [post] = posts
     assert (post["body"], post["headers"]["authorization"]) == (b"a=b+c", "Bearer secret")
 

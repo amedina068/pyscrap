@@ -99,7 +99,7 @@ async def test_an_exception_or_a_cancel_releases_the_slot(conn, database, monkey
 
 
 @pytest.mark.parametrize(
-    "path, params, status, added",
+    ("path", "params", "status", "added"),
     [
         ("/html", {}, 200, 1),
         ("/status/404", {}, 404, 1),
@@ -131,4 +131,5 @@ def test_a_failed_usage_write_keeps_the_target_answer(
     monkeypatch.setattr(db, "add_usage", locked)
     key = keys.create(conn, "a")["key"]
     assert scrape(app_client, key, f"{target.url}/html").status_code == 200
-    assert "usage write failed" in caplog.text and key not in caplog.text
+    assert "usage write failed" in caplog.text
+    assert key not in caplog.text

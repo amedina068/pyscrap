@@ -92,13 +92,15 @@ def test_a_dead_browser_driver_still_drains_the_log(monkeypatch, caplog, secret)
     [record] = [r for r in caplog.records if r.name == "pyscrap"]
     message = record.getMessage()
     assert message.startswith("shutdown: chromium close failed: the handler is closed")
-    assert "u:p" not in message and "api_key=x" not in message
+    assert "u:p" not in message
+    assert "api_key=x" not in message
     assert record.exc_info is None
 
 
 async def test_fixtures_share_one_migrated_database(database, app_client):
     version = await database.read(lambda conn: conn.execute("PRAGMA user_version").fetchone()[0])
-    assert version >= 1 and app_client.app.state.db.path == database.path
+    assert version >= 1
+    assert app_client.app.state.db.path == database.path
 
 
 def test_every_api_response_has_the_sandbox_headers(app_client):

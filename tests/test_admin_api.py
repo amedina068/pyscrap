@@ -37,7 +37,8 @@ def test_keys_show_the_prefix_and_usage_never_the_hash(admin):
     key, key_id = created.json()["key"], created.json()["id"]
     admin.portal.call(db.add_usage, admin.app.state.db, key_id)
     listed = admin.get("/admin/api/keys")
-    assert key not in listed.text and hashlib.sha256(key.encode()).hexdigest() not in listed.text
+    assert key not in listed.text
+    assert hashlib.sha256(key.encode()).hexdigest() not in listed.text
     [row] = listed.json()
     fields = [row[k] for k in ("prefix", "used", "monthly_quota", "revoked_at")]
     assert fields == [key[:8], 1, 100, None]
@@ -124,7 +125,7 @@ def test_proxy_answers_show_display_and_never_the_password(admin, forward_proxy)
 
 
 @pytest.mark.parametrize(
-    "case, result",
+    ("case", "result"),
     [
         ("ok", (True, "203.0.113.7", None)),
         ("wrong password", (False, None, "Proxy authentication failed")),
@@ -156,7 +157,7 @@ def test_a_proxy_test_stores_ok_the_exit_ip_or_a_reason(
 
 
 @pytest.mark.parametrize(
-    "text, reason",
+    ("text", "reason"),
     [
         ("curl: (7) Failed to connect to 127.0.0.1 port 40712", "Connection refused"),
         ("curl: (7) CONNECT tunnel failed, response 407.", "Proxy authentication failed"),
@@ -229,7 +230,7 @@ IN = " AND id>? AND id<?)"  # The scan stays in the id window.
 
 
 @pytest.mark.parametrize(
-    "filters, plan",
+    ("filters", "plan"),
     [
         ({"errors": True}, "SCAN request_log USING INDEX request_log_err"),
         ({"label": "a"}, SEARCH + "request_log_label (key_label=?)"),
@@ -258,12 +259,14 @@ def test_the_playground_scrapes_with_its_label_and_no_usage(admin, target, monke
         False,
         False,
     )
-    assert "Hello fixture" in run.json()["body"] and run.json()["duration_ms"] >= 0
+    assert "Hello fixture" in run.json()["body"]
+    assert run.json()["duration_ms"] >= 0
     assert run.json()["headers"]["spb-initial-status-code"] == "200"
     binary = admin.post(
         "/admin/api/playground", json={"url": f"{target.url}/binary", "render_js": "0"}
     )
-    assert binary.json()["binary"] and binary.json()["body"].startswith("The target sent 256 bytes")
+    assert binary.json()["binary"]
+    assert binary.json()["body"].startswith("The target sent 256 bytes")
     refused = admin.post(
         "/admin/api/playground", json={"url": "https://example.com", "screenshot": True}
     )

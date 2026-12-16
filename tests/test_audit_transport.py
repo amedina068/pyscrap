@@ -194,7 +194,8 @@ async def test_a_failed_browser_close_still_stops_playwright(monkeypatch):
     with pytest.raises(RuntimeError):
         await fetch.close_browser()
     assert calls == ["browser", "playwright"]
-    assert fetch._browser is None and fetch._playwright is None
+    assert fetch._browser is None
+    assert fetch._playwright is None
 
 
 class NavigatingPage:
@@ -212,7 +213,8 @@ async def test_a_page_that_keeps_navigating_waits_only_until_the_deadline():
     page = NavigatingPage(PlaywrightError("navigating"))
     with pytest.raises(PlaywrightError):
         await fetch._settled_content(page, time.monotonic() + 5)
-    assert len(page.waits) == 5 and all(0 < ms <= 5000 for ms in page.waits)
+    assert len(page.waits) == 5
+    assert all(0 < ms <= 5000 for ms in page.waits)
     with pytest.raises(fetch.FetchError):
         await fetch._settled_content(page, time.monotonic() - 1)
 

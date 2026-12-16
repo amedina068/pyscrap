@@ -32,7 +32,8 @@ def test_the_new_key_answer_has_the_key_and_no_usage():
     schema = routers.openapi()
     ref = _answer(schema["paths"]["/admin/api/keys"]["post"])["$ref"]
     fields = schema["components"]["schemas"][ref.rsplit("/", 1)[1]]["properties"]
-    assert "key" in fields and "used" not in fields
+    assert "key" in fields
+    assert "used" not in fields
 
 
 def test_the_setup_status_leaves_out_the_token_fields_without_a_token(app_client):

@@ -35,8 +35,8 @@ def test_no_log_record_holds_the_key(target, caplog):
                 params={"url": url, "render_js": "false"},
                 headers={"Authorization": f"Bearer {secret}"},
             )
-    # The httpx logger belongs to the test client, not to the server.
-    records = [r for r in caplog.records if r.name != "httpx"]
+    # The httpx and httpx2 loggers belong to the test client, not to the server.
+    records = [r for r in caplog.records if r.name not in {"httpx", "httpx2"}]
     assert any(r.name == "pyscrap" for r in records)
     assert not [r for r in records if secret in r.getMessage()]
 

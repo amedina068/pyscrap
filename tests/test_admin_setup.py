@@ -65,7 +65,7 @@ def test_the_token_stays_out_of_the_logs(app_client, caplog):
     assert app_client.get("/admin/api/setup/status", params={"token": token}).status_code == 200
     assert post(app_client, token).status_code == 204
     # The test client logs its own request URLs. Only the server logs count.
-    server_logs = [r.getMessage() for r in caplog.records if r.name != "httpx"]
+    server_logs = [r.getMessage() for r in caplog.records if r.name not in {"httpx", "httpx2"}]
     assert not any(token in line for line in server_logs)
     assert not owner.token_path(settings().data_dir).exists()
     conn = sqlite3.connect(settings().db_path)

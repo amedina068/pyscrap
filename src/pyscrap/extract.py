@@ -18,6 +18,7 @@ result. This module must return the same JSON shape:
 """
 
 import re
+from collections.abc import Iterator
 from typing import Any
 
 from lxml import etree
@@ -104,7 +105,7 @@ def _matches_self(node: Selector, css: str) -> bool:
         return False
     try:
         return bool(node.root.xpath(_translator.css_to_xpath(css, prefix="self::")))
-    except Exception:
+    except Exception:  # noqa: BLE001 - a selector that cannot match the element alone
         # A selector with a combinator ("div a") cannot match the element alone.
         return False
 
@@ -120,20 +121,17 @@ def _output(el: Selector, rule: dict[str, Any]) -> Any:
     if output == "html":
         return el.get()
     if output == "text":
-        return _text(el, rule["clean"])
+        return _text(el, clean=rule["clean"])
     raise RuleError(f"output {output!r} is not supported")
 
 
-def _text(el: Selector, clean: bool) -> str:
+def _text(el: Selector, *, clean: bool) -> str:
     root = el.root
-    if not isinstance(root, etree._Element):
-        text = str(root)
-    else:
-        text = "".join(_itertext(root))
+    text = "".join(_itertext(root)) if isinstance(root, etree._Element) else str(root)
     return _WS.sub(" ", text).strip() if clean else text
 
 
-def _itertext(element: etree._Element):
+def _itertext(element: etree._Element) -> Iterator[str]:
     tag = element.tag if isinstance(element.tag, str) else ""
     if tag.lower() in _SKIP_TEXT:
         return

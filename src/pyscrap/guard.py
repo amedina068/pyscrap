@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import socket
 import unicodedata
+from typing import cast
 from urllib.parse import urlsplit
 
 from . import clock
@@ -40,10 +41,10 @@ def is_global(addresses: list[str]) -> bool:
 
 
 def url_problem(url: str) -> str | None:
-    """Return why the URL is not valid for a fetch, or None when it is valid.
+    r"""Return why the URL is not valid for a fetch, or None when it is valid.
 
     Python and the browsers (WHATWG rules) can read a different host from one URL.
-    For example, Chromium reads `http://127.0.0.1\\@example.com/` as a URL to 127.0.0.1.
+    For example, Chromium reads `http://127.0.0.1\@example.com/` as a URL to 127.0.0.1.
     This function refuses the characters and hosts that cause such a difference.
     """
     if any(c == "\\" or c.isspace() or unicodedata.category(c) == "Cc" for c in url):
@@ -81,15 +82,17 @@ async def assert_public(url: str) -> None:
         raise ForbiddenTarget(problem)
     if settings().allow_private:
         return
-    parts = urlsplit(url)
-    if not await _is_public_host(parts.hostname):
-        raise ForbiddenTarget(f"the host {parts.hostname} is not a public address")
+    # url_problem refuses a URL with no host, so the host is a str.
+    host = cast(str, urlsplit(url).hostname)
+    if not await _is_public_host(host):
+        raise ForbiddenTarget(f"the host {host} is not a public address")
 
 
 async def resolve(host: str) -> list[str]:
     """Return the addresses of a host. Tests replace this function to answer DNS."""
     infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    return [info[4][0] for info in infos]
+    # The address of AF_INET and AF_INET6 is a str. str() only narrows the type.
+    return [str(info[4][0]) for info in infos]
 
 
 async def public_addresses(host: str) -> list[str]:

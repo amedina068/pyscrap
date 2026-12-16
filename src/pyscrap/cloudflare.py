@@ -22,10 +22,13 @@ import asyncio
 import logging
 import time
 import warnings
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
+from typing import TYPE_CHECKING, cast
 
 from curl_cffi.requests import Cookies
+from playwright.async_api import Browser, BrowserContext, Page
 from playwright.async_api import Error as PlaywrightError
 
 from . import fetch
@@ -33,7 +36,6 @@ from .config import settings
 from .egress import EgressProxy
 from .fetch import (
     CHALLENGE,
-    HOST_CACHE_MAX,
     TIMEOUT,
     FetchError,
     Result,
@@ -48,6 +50,10 @@ from .fetch import (
     within,
     wrap_error,
 )
+from .guard import HOST_CACHE_MAX
+
+if TYPE_CHECKING:
+    from camoufox.async_api import AsyncCamoufox
 
 log = logging.getLogger("pyscrap.cloudflare")
 
@@ -134,14 +140,14 @@ def drop_proxy(proxy_id: int) -> None:
 
 # --- Camoufox -------------------------------------------------------------------
 
-_camoufox = None
-_browser = None
+_camoufox: "AsyncCamoufox | None" = None
+_browser: Browser | None = None
 _browser_lock = asyncio.Lock()
 _slots: asyncio.Semaphore | None = None
 _egress: EgressProxy | None = None
 
 
-async def _get_browser():
+async def _get_browser() -> Browser:
     global _camoufox, _browser, _egress
     async with _browser_lock:
         if _browser is None or not _browser.is_connected():
@@ -157,8 +163,12 @@ async def _get_browser():
                 # All traffic goes through the egress proxy, loopback included.
                 _egress = _egress or await EgressProxy.start()
                 prefs |= _egress.firefox_prefs()
-            _camoufox = AsyncCamoufox(headless=True, humanize=True, firefox_user_prefs=prefs)
-            _browser = await _camoufox.__aenter__()
+            # camoufox does not annotate the parameters of AsyncCamoufox.
+            _camoufox = AsyncCamoufox(  # type: ignore[no-untyped-call]
+                headless=True, humanize=True, firefox_user_prefs=prefs
+            )
+            # With no persistent_context option, AsyncCamoufox launches a Browser.
+            _browser = cast(Browser, await _camoufox.__aenter__())
         return _browser
 
 
@@ -167,16 +177,15 @@ async def close() -> None:
     # Hold the lock for the whole close, as fetch.close_browser does.
     # Each step runs, also after a step that fails. The first error goes to the caller.
     async with _browser_lock:
-        steps = (
-            _egress and _egress.close,
-            _camoufox and partial(_camoufox.__aexit__, None, None, None),
-        )
+        steps: list[Callable[[], Awaitable[object]]] = []
+        steps += [_egress.close] if _egress else []
+        steps += [partial(_camoufox.__aexit__, None, None, None)] if _camoufox else []
         _camoufox = _browser = _egress = None
         failed = None
-        for step in filter(None, steps):
+        for step in steps:
             try:
                 await step()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - the first error is raised after all the steps
                 failed = failed or exc
         if failed:
             raise failed
@@ -188,17 +197,20 @@ async def browse(
     deadline: float,
     wait_for: str | None = None,
     wait_ms: int = 0,
+    *,
     block_resources: bool = False,
     proxy: fetch.Proxy | None = None,
 ) -> Result:
     """Open the URL in Camoufox, pass the challenge, keep the cookie. Each step ends at `deadline`."""
     global _slots
     _slots = _slots or asyncio.Semaphore(settings().stealth_concurrency)
-    await until(deadline, check_target, url, proxy)
+    await until(deadline, check_target, url)
 
     async with slot(_slots, deadline):
         browser = await fetch.ready(deadline, CHALLENGE, _get_browser)
-        extra = {"proxy": proxy.playwright(), "service_workers": "block"} if proxy else {}
+        extra: dict[str, object] = (
+            {"proxy": proxy.playwright(), "service_workers": "block"} if proxy else {}
+        )
         try:
             page = await within(deadline, CHALLENGE, browser.new_page, **extra)
         except FetchError:
@@ -212,7 +224,10 @@ async def browse(
             # dom.serviceWorkers.enabled pref is off, Camoufox does not call
             # these routes, so it sends no forwarded header.
             await context.route(
-                "**/*", lambda route: _guard_route(route, False, proxy, headers, url)
+                "**/*",
+                lambda route: _guard_route(
+                    route, block_resources=False, headers=headers, target=url
+                ),
             )
             cleared = False
             try:
@@ -224,7 +239,10 @@ async def browse(
                 if block_resources:
                     await context.unroute("**/*")
                     await context.route(
-                        "**/*", lambda route: _guard_route(route, True, proxy, headers, url)
+                        "**/*",
+                        lambda route: _guard_route(
+                            route, block_resources=True, headers=headers, target=url
+                        ),
                     )
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _read(page, deadline, TIMEOUT, page.content)
@@ -254,7 +272,7 @@ async def browse(
             await context.close()
 
 
-async def _wait_past_challenge(page, deadline: float) -> None:
+async def _wait_past_challenge(page: Page, deadline: float) -> None:
     # Check the title at least one time, also when the budget is spent.
     while True:
         title = await _read(page, deadline, CHALLENGE, page.evaluate, "document.title") or ""
@@ -266,7 +284,9 @@ async def _wait_past_challenge(page, deadline: float) -> None:
         await page.wait_for_timeout(min(left, 1) * 1000)
 
 
-async def _read(page, deadline: float, kind: str, step, *args):
+async def _read[*Ts, T](
+    page: Page, deadline: float, kind: str, step: Callable[[*Ts], Awaitable[T]], *args: *Ts
+) -> T:
     """Await the page read `step(*args)`.
 
     A challenge reloads the page, and a read during the reload fails. Wait for the new page
@@ -288,7 +308,7 @@ def _is_cloudflare(name: str) -> bool:
     return name in ("cf_clearance", "__cf_bm") or name.startswith("cf_chl_")
 
 
-async def _keep_cookies(context, url: str, user_agent: str, exit_id: str) -> None:
+async def _keep_cookies(context: BrowserContext, url: str, user_agent: str, exit_id: str) -> None:
     cookies = await context.cookies(url)
     clearance = next((c for c in cookies if c["name"] == "cf_clearance"), None)
     if clearance is None:

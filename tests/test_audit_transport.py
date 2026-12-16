@@ -121,7 +121,7 @@ async def test_a_wait_for_a_browser_slot_ends_at_the_deadline():
     await fetch._browser_slots.acquire()
     deadline = time.monotonic() + 0.2
     await ends_at_the_deadline(
-        fetch.fetch_browser("http://example.com/", {}, deadline, None, 0, False)
+        fetch.fetch_browser("http://example.com/", {}, deadline, None, 0, block_resources=False)
     )
 
 
@@ -139,7 +139,9 @@ async def test_a_slow_dns_answer_ends_at_the_deadline(monkeypatch, transport):
     if transport == "http":
         await ends_at_the_deadline(fetch.fetch_http(url, {}, 0.2))
     else:
-        await ends_at_the_deadline(fetch.fetch_browser(url, {}, deadline, None, 0, False))
+        await ends_at_the_deadline(
+            fetch.fetch_browser(url, {}, deadline, None, 0, block_resources=False)
+        )
 
 
 async def test_the_host_turns_forget_the_hosts_whose_turn_is_over(monkeypatch):
@@ -229,8 +231,9 @@ async def test_a_route_stops_on_a_cancel_only_after_its_page_closed(monkeypatch)
     monkeypatch.setattr(fetch, "_curl_route", cancelled)
     request = SimpleNamespace(resource_type="document", url="http://example.com/")
     curl = fetch.PageCurl(time.monotonic() + 5, None)
-    args = (SimpleNamespace(request=request), False, None, {"x-a": "1"}, request.url, curl)
+    route = SimpleNamespace(request=request)
+    args = {"block_resources": False, "headers": {"x-a": "1"}, "target": request.url, "curl": curl}
     with pytest.raises(asyncio.CancelledError):
-        await fetch._guard_route(*args)
+        await fetch._guard_route(route, **args)
     await curl.close()
-    await fetch._guard_route(*args)
+    await fetch._guard_route(route, **args)

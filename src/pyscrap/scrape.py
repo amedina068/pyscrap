@@ -6,7 +6,7 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import quote, urlsplit
 
 from fastapi.responses import JSONResponse, Response
@@ -44,7 +44,7 @@ class Outcome:
 
 
 def _failed(status: int, message: str, kind: str, transport: str) -> Outcome:
-    message = redact(message)  # The text can hold the URL of a redirect hop.
+    message = redact(message) or ""  # The text can hold the URL of a redirect hop.
     return Outcome(error_response(status, message), False, kind, transport, message)
 
 
@@ -83,14 +83,12 @@ async def run_scrape(
         transport = _transport(p, host, proxy)
         outcome = replace(outcome, transport=transport)
         outcome = await _scrape(p, headers, proxy)
-        return outcome
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - an unexpected error is a 500 with a log line
         message = f"pyscrap failed: {type(exc).__name__}: {exc}"
         message = proxy.hide(message) if proxy else message
         # No traceback: its text can hold a secret that redact() cannot reach.
         log.error("unexpected error js=%s transport=%s %s", p.render_js, transport, redact(message))
         outcome = _failed(500, message, fetch.TARGET_ERROR, transport)
-        return outcome
     finally:
         requestlog.put(
             {
@@ -107,6 +105,14 @@ async def run_scrape(
                 "error": outcome.error,
             }
         )
+    return outcome
+
+
+class _PageOptions(TypedDict):
+    wait_for: str | None
+    wait_ms: int
+    block_resources: bool
+    proxy: fetch.Proxy | None
 
 
 def _transport(p: ScrapeParams, host: str, proxy: fetch.Proxy | None) -> str:
@@ -124,7 +130,7 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
 
     started = time.monotonic()
     deadline = started + timeout
-    page_options = {
+    page_options: _PageOptions = {
         "wait_for": p.wait_for,
         "wait_ms": p.wait_ms,
         "block_resources": p.block_resources,

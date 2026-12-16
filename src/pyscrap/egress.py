@@ -20,6 +20,9 @@ MAX_BODY_BYTES = 50 * MB
 class EgressProxy:
     """A proxy on 127.0.0.1 with a random port. Call `close` when the browser closes."""
 
+    _server: asyncio.Server
+    port: int
+
     @classmethod
     async def start(cls) -> "EgressProxy":
         proxy = cls()
@@ -46,15 +49,15 @@ class EgressProxy:
             self._server.close_clients()
             await self._server.wait_closed()
 
-    async def _handle(self, reader, writer) -> None:
-        upstream = None
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        upstream: asyncio.StreamWriter | None = None
         try:
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 30)
             request_line, _, rest = head.partition(b"\r\n")
             method, target, version = request_line.decode("latin-1").split(" ")
             parts = urlsplit("//" + target if method == "CONNECT" else target)
             if method != "CONNECT" and parts.scheme != "http":
-                raise ValueError(f"the proxy does not accept {target}")
+                raise ValueError(f"the proxy does not accept {target}")  # noqa: TRY301 - the except below answers 403
             host = parts.hostname or ""
             address = await guard.resolve_public(host)
             connect = asyncio.open_connection(address, parts.port or 80)
@@ -73,7 +76,7 @@ class EgressProxy:
             _, pending = await asyncio.wait(pipes, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
-        except Exception:
+        except Exception:  # noqa: BLE001 - any failure gives a 403 or closes the connection
             # A private, unknown, or bad target gets 403. The browser cannot reach it.
             if upstream is None:
                 with contextlib.suppress(Exception):
@@ -85,7 +88,9 @@ class EgressProxy:
                     stream.close()
 
 
-async def _pipe(reader, writer, limit: int | None = None) -> None:
+async def _pipe(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, limit: int | None = None
+) -> None:
     """Copy the bytes until a side closes. Stop before the copy passes `limit` bytes."""
     sent = 0
     with contextlib.suppress(Exception):

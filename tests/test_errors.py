@@ -20,8 +20,8 @@ def test_a_slow_target_gives_the_timeout_message(target, render_js):
 @pytest.mark.parametrize("value", ["", "0", "false", "No", "off"])
 def test_one_falsy_set_for_the_denylist_and_flags(value):
     assert parse_scrape_params({"url": "https://example.com/", "screenshot": value})
-    assert _flag(value, False) is False
-    assert _flag(value, True) is (value == "")
+    assert _flag(value, default=False) is False
+    assert _flag(value, default=True) is (value == "")
 
 
 def test_no_log_record_holds_the_key(target, caplog):

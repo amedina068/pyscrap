@@ -240,5 +240,5 @@ async def test_an_ip_host_with_a_trailing_dot_is_refused(target):
     # getaddrinfo cannot resolve "127.0.0.1.", but curl and Chromium connect to 127.0.0.1.
     port = target.url.rsplit(":", 1)[1]
     with pytest.raises(fetch.ForbiddenTarget):
-        await fetch.check_target(f"http://127.0.0.1.:{port}/html", None)
+        await fetch.check_target(f"http://127.0.0.1.:{port}/html")
     assert target.requests == []

@@ -49,7 +49,7 @@ class ScrapeParams:
 FALSY = ("", "0", "false", "no", "off")
 
 
-def _flag(value: str | None, default: bool) -> bool:
+def _flag(value: str | None, *, default: bool) -> bool:
     if value is None or value == "":
         return default
     return value.strip().lower() not in FALSY
@@ -85,13 +85,13 @@ def parse_scrape_params(params: Mapping[str, str]) -> ScrapeParams:
         url=url,
         rules=rules,
         # ScrapingBee renders JavaScript by default. Clients depend on that default.
-        render_js=_flag(params.get("render_js"), True),
-        forward_headers=_flag(params.get("forward_headers"), False),
-        block_resources=_flag(params.get("block_resources"), True),
+        render_js=_flag(params.get("render_js"), default=True),
+        forward_headers=_flag(params.get("forward_headers"), default=False),
+        block_resources=_flag(params.get("block_resources"), default=True),
         wait_for=params.get("wait_for") or None,
         wait_ms=min(wait, 35000) if wait is not None else 0,
         # A timeout below 1000 ms is ignored, so the default timeout applies.
         timeout=timeout / 1000 if timeout is not None and timeout >= 1000 else None,
         country_code=params.get("country_code", "").lower(),
-        premium_proxy=_flag(params.get("premium_proxy"), False),
+        premium_proxy=_flag(params.get("premium_proxy"), default=False),
     )

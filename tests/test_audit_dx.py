@@ -61,10 +61,12 @@ def test_settings_refuse_values_that_hang_or_break_the_server(monkeypatch, name,
 
 def test_settings_keep_the_values_that_the_tests_and_the_docs_use(monkeypatch):
     # Port 0 lets the OS pick a free port. The tests start serve with it.
-    for name, value in [("PYSCRAP_PORT", "0"), ("PYSCRAP_PER_HOST_INTERVAL", "0")]:
+    # The compat suite uses a timeout below 1 s.
+    values = [("PYSCRAP_PORT", "0"), ("PYSCRAP_PER_HOST_INTERVAL", "0"), ("PYSCRAP_TIMEOUT", "0.5")]
+    for name, value in values:
         monkeypatch.setenv(name, value)
     config = Settings(_env_file=None)
-    assert (config.port, config.per_host_interval) == (0, 0)
+    assert (config.port, config.per_host_interval, config.timeout) == (0, 0, 0.5)
 
 
 def test_a_missing_data_dir_gets_a_fix_that_does_not_chown_the_parent(monkeypatch, tmp_path):

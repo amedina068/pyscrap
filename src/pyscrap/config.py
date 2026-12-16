@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     # The default timeout for one target request, in seconds. Some slow
     # origins need more than 2 minutes to send one page.
-    timeout: float = Field(140.0, ge=1)
+    timeout: float = Field(140.0, gt=0)
 
     # Set to true only in tests. It lets the service fetch private addresses.
     allow_private: bool = False

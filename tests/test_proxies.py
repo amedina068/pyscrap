@@ -65,7 +65,7 @@ async def test_lost_secrets_give_a_typed_error_and_no_crash(database):
     [row] = await proxies.list_proxies(database)
     assert row.error == "Cannot decrypt this proxy. Add it again."
     with pytest.raises(proxies.PoolError, match="Cannot decrypt this proxy"):
-        await proxies.pick(database, False, "")
+        await proxies.pick(database, premium=False, country="")
 
 
 @pytest.fixture(autouse=True)
@@ -91,24 +91,29 @@ def logged(app_client, database, columns="status, kind, proxy_id"):
 
 
 async def test_an_empty_pool_goes_direct(database):
-    assert await proxies.pick(database, True, "us") is None
+    assert await proxies.pick(database, premium=True, country="us") is None
+
+
+def test_pick_takes_premium_and_country_only_by_keyword(database):
+    with pytest.raises(TypeError, match="positional"):
+        proxies.pick(database, True, "us")
 
 
 async def test_pick_filters_by_class_and_country_and_takes_turns(database):
     first = await proxies.add(database, "a", URL, country="US")
     second = await proxies.add(database, "b", URL, country="us")
     premium = await proxies.add(database, "c", URL, country="de", premium=True)
-    assert [(await proxies.pick(database, False, "us")).id for _ in range(3)] == [
+    assert [(await proxies.pick(database, premium=False, country="us")).id for _ in range(3)] == [
         first,
         second,
         first,
     ]
-    assert (await proxies.pick(database, True, "")).id == premium
-    assert (await proxies.pick(database, True, "de")).url == URL
+    assert (await proxies.pick(database, premium=True, country="")).id == premium
+    assert (await proxies.pick(database, premium=True, country="de")).url == URL
     with pytest.raises(
         proxies.PoolError, match=r"^No proxy matches premium_proxy=false country_code=de$"
     ):
-        await proxies.pick(database, False, "de")
+        await proxies.pick(database, premium=False, country="de")
 
 
 def test_no_match_reads_the_app_database_and_adds_no_usage(tmp_path, target):
@@ -194,7 +199,9 @@ async def test_a_change_drops_the_clearances_of_the_proxy(database, change):
             database, old.id, "b", "", premium=False, enabled=change == "edit"
         )
     assert not cloudflare.is_stealth_host("example.com", old)
-    assert await proxies.pick(database, False, "") == (old if change == "edit" else None)
+    assert await proxies.pick(database, premium=False, country="") == (
+        old if change == "edit" else None
+    )
 
 
 async def test_a_new_proxy_does_not_reuse_the_id_of_a_deleted_one(database):

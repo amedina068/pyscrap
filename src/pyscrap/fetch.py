@@ -28,8 +28,7 @@ from .guard import (  # noqa: F401 (re-exports)
 
 MAX_REDIRECTS = 10
 # A larger target body is a fetch error. Each redirect hop has this cap.
-MB = 1024 * 1024
-MAX_BODY_BYTES = 50 * MB
+MB, MAX_BODY_BYTES = egress.MB, egress.MAX_BODY_BYTES
 # ScrapingBee blocks these resource types when block_resources is true (its default).
 BLOCKED_TYPES = {"image", "media", "font", "stylesheet"}
 # Routing and framing headers. A forward does not copy them, and neither does a Proxy-* name.
@@ -256,9 +255,20 @@ async def _send(session, url, headers, deadline, proxy, method="GET", data=None)
         )
     except Exception as exc:  # curl_cffi raises one class per curl error
         if getattr(exc, "code", None) == CurlECode.FILESIZE_EXCEEDED:
-            message = f"the target sent more than {MAX_BODY_BYTES // MB} MB"
-            raise FetchError(message) from exc
+            raise too_large() from exc
         raise wrap_error(exc, proxy=proxy) from exc
+
+
+def too_large() -> FetchError:
+    return FetchError(f"the target sent more than {MAX_BODY_BYTES // MB} MB")
+
+
+def encode_page(html: str) -> bytes:
+    """Return the page HTML as UTF-8. A page larger than MAX_BODY_BYTES is a FetchError."""
+    # A str has at most as many characters as bytes, so a long str fails before the copy.
+    if len(html) > MAX_BODY_BYTES or len(content := html.encode()) > MAX_BODY_BYTES:
+        raise too_large()
+    return content
 
 
 def _pin(url: str, addresses: list[str]) -> dict:
@@ -374,6 +384,7 @@ async def fetch_browser(
                 response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _settled_content(page)
+                content = encode_page(html)
                 await _check_final_url(page.url, url, proxy)
                 initial_status = await _first_status(response)
             except FetchError:
@@ -386,7 +397,7 @@ async def fetch_browser(
             return Result(
                 status=response.status if response else 200,
                 url=page.url,
-                content=html.encode(),
+                content=content,
                 content_type="text/html; charset=utf-8",
                 text=html,
                 initial_status=initial_status,

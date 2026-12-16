@@ -123,7 +123,7 @@ async def test_a_wait_for_a_browser_slot_ends_at_the_deadline():
     )
 
 
-@pytest.mark.parametrize("transport", ["http", "browser"])
+@pytest.mark.parametrize("transport", ["http", "chromium"])
 async def test_a_slow_dns_answer_ends_at_the_deadline(monkeypatch, transport):
     monkeypatch.setenv("PYSCRAP_ALLOW_PRIVATE", "false")
     settings.cache_clear()

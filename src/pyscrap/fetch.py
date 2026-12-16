@@ -79,7 +79,8 @@ class Proxy:
         parts, label = urlsplit(self.url), self.label or "proxy"
         for name in (parts.netloc.rpartition("@")[2], parts.hostname):
             if name:
-                text = re.sub(re.escape(name), lambda _: label, text, flags=re.IGNORECASE)
+                whole = rf"(?<![\w.-]){re.escape(name)}(?![\w-])"  # Not a part of a longer name.
+                text = re.sub(whole, lambda _: label, text, flags=re.IGNORECASE)
         return self.hide(text)
 
     def playwright(self) -> dict[str, str]:

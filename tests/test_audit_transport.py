@@ -78,3 +78,9 @@ def test_an_error_names_the_proxy_by_its_label(text):
     error = fetch.wrap_error(CurlError(text), proxy=proxy)
     assert "proxy.example.com" not in str(error).lower()
     assert "pool-a" in str(error)
+
+
+def test_a_short_proxy_host_does_not_change_other_words():
+    proxy = fetch.Proxy(1, "http://p:3128", "pool-a")
+    error = fetch.wrap_error(CurlError("curl: (7) Failed to connect to p port 3128"), proxy=proxy)
+    assert str(error) == "curl: (7) Failed to connect to pool-a port 3128"

@@ -87,3 +87,24 @@ def test_an_existing_data_dir_keeps_the_recursive_chown(tmp_path):
     finally:
         data_dir.chmod(0o700)
     assert problem["fix"].endswith(f"sudo chown -R {os.getuid()} {data_dir}")
+
+
+def help_text(capsys, *argv: str) -> str:
+    with pytest.raises(SystemExit):
+        cli.main([*argv, "--help"])
+    return " ".join(capsys.readouterr().out.split())
+
+
+@pytest.mark.parametrize(
+    ("command", "does"),
+    [("serve", "run the API server"), ("doctor", "check this install")],
+)
+def test_command_help_says_what_it_does_and_where_the_settings_come_from(capsys, command, does):
+    text = help_text(capsys, command)
+    assert does in text
+    assert "Settings come from PYSCRAP_* environment variables. See README.md, Settings." in text
+
+
+def test_top_level_help_lists_the_exit_codes(capsys):
+    text = help_text(capsys)
+    assert "Exit codes: 0 success, 1 failed, 2 bad input, 3 conflict." in text

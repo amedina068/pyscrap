@@ -67,8 +67,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         try:
             await step()
         except Exception as exc:  # noqa: BLE001 - a failed step must not stop the next steps
-            reason = (str(exc) or type(exc).__name__).splitlines()[0]
-            log.error("shutdown: %s failed: %s", name, redact(reason))
+            log.error("shutdown: %s failed: %s", name, _reason(exc))
     app.state.db.close()
 
 
@@ -264,9 +263,14 @@ async def _count_usage(
             await database.write(partial(_give_back, key_id=key_id, month=reserved))
         elif answered and not reserved:
             await db.add_usage(database, key_id)
-    except Exception:
-        # The caller still gets the target answer. The log has the id, not the key.
-        log.exception("usage write failed key_id=%s", key_id)
+    except Exception as exc:  # noqa: BLE001 - the caller still gets the target answer
+        # The log has the id, not the key, and no traceback.
+        log.error("usage write failed key_id=%s: %s", key_id, _reason(exc))
+
+
+def _reason(exc: Exception) -> str:
+    """The first line of the error, redacted, for one log line."""
+    return redact((str(exc) or type(exc).__name__).splitlines()[0])
 
 
 # uvicorn serves this app: `pyscrap.app:app`.

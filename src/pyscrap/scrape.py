@@ -44,7 +44,7 @@ class Outcome:
 
 
 def _failed(status: int, message: str, kind: str, transport: str) -> Outcome:
-    message = redact(message) or ""  # The text can hold the URL of a redirect hop.
+    message = redact(message)  # The text can hold the URL of a redirect hop.
     return Outcome(error_response(status, message), False, kind, transport, message)
 
 
@@ -76,7 +76,9 @@ async def run_scrape(
     try:
         try:
             if database is not None:
-                proxy = await proxies.pick(database, p.premium_proxy, p.country_code)
+                proxy = await proxies.pick(
+                    database, premium=p.premium_proxy, country=p.country_code
+                )
         except proxies.PoolError as exc:
             outcome = _failed(exc.status, str(exc), fetch.PROXY_ERROR, transport)
             return outcome

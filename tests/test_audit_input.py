@@ -33,7 +33,7 @@ def test_a_wait_or_timeout_that_is_not_ascii_digits_is_ignored(value):
 
 @pytest.mark.parametrize("rules", ["[" * 100_000, "1" * 5000, '{"t": ' * 100_000])
 def test_extract_rules_that_json_cannot_read_are_a_param_error(rules):
-    with pytest.raises(ParamError, match="^extract_rules is not valid JSON: "):
+    with pytest.raises(ParamError, match=r"^extract_rules is not valid JSON: "):
         parse_scrape_params({"url": URL, "extract_rules": rules})
 
 
@@ -48,7 +48,7 @@ def test_extract_rules_that_json_cannot_read_are_a_param_error(rules):
     ],
 )
 def test_a_rule_field_that_is_not_a_string_is_a_rule_error(rule):
-    with pytest.raises(RuleError, match="^rule 't' "):
+    with pytest.raises(RuleError, match=r"^rule 't' "):
         extract(HTML, {"t": rule})
 
 
@@ -56,12 +56,12 @@ def test_rules_nested_too_deep_are_a_rule_error():
     rules: dict = {"t": "h1"}
     for _ in range(2000):
         rules = {"t": {"selector": "body", "output": rules}}
-    with pytest.raises(RuleError, match="^extract_rules is nested too deeply$"):
+    with pytest.raises(RuleError, match=r"^extract_rules is nested too deeply$"):
         extract(HTML, rules)
 
 
 @pytest.mark.parametrize(
-    "params, status",
+    ("params", "status"),
     [
         ({"wait": "²", "timeout": "²"}, 200),
         ({"timeout": "9" * 400}, 200),
@@ -89,9 +89,11 @@ def old_hash(password: str) -> str:
 def test_the_hash_uses_scrypt_n_2_17_and_an_old_hash_still_verifies():
     stored = owner.hash_password(PASSWORD)
     assert stored.split("$")[:4] == ["scrypt", "131072", "8", "1"]
-    assert owner.verify_password(PASSWORD, stored) and not owner.needs_rehash(stored)
+    assert owner.verify_password(PASSWORD, stored)
+    assert not owner.needs_rehash(stored)
     old = old_hash(PASSWORD)
-    assert owner.verify_password(PASSWORD, old) and owner.needs_rehash(old)
+    assert owner.verify_password(PASSWORD, old)
+    assert owner.needs_rehash(old)
     assert not owner.verify_password("wrong password", old)
 
 
@@ -123,7 +125,8 @@ async def test_a_good_login_with_an_old_hash_stores_a_new_hash(database):
         good = await client.post("/admin/api/login", json={"password": PASSWORD})
         assert good.status_code == 204
     stored, new_epoch = await database.read(owner.credentials)
-    assert stored.split("$")[1] == "131072" and owner.verify_password(PASSWORD, stored)
+    assert stored.split("$")[1] == "131072"
+    assert owner.verify_password(PASSWORD, stored)
     assert new_epoch == epoch  # The rehash does not end the other sessions.
 
 
@@ -193,7 +196,7 @@ def chunks(size: int):
 
 @pytest.mark.parametrize("streamed", [False, True])
 @pytest.mark.parametrize(
-    "path, size, status",
+    ("path", "size", "status"),
     [
         ("/admin/api/login", 64 * 1024 + 1024, 413),
         ("/admin/api/setup", 64 * 1024 + 1024, 413),

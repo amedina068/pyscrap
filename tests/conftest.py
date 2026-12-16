@@ -52,7 +52,8 @@ def pytest_collection_modifyitems(config, items):
 
     With PYSCRAP_REQUIRE_BROWSERS=1, a missing browser stops the run with exit code 1.
     """
-    browser_items = [item for item in items if "browser" in item.keywords]
+    # The marker, not the keywords: a keyword can also be a parameter id or a test name.
+    browser_items = [item for item in items if item.get_closest_marker("browser")]
     if not browser_items:
         return
     checks = {"Chromium": _chromium_launches(), "Camoufox": _camoufox_installed()}

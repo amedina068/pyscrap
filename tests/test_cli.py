@@ -25,7 +25,9 @@ def test_no_subcommand_runs_serve():
 def test_bad_input_exits_2_with_one_json_object(argv, capsys):
     assert cli.main([*argv, "--json"]) == 2
     out = json.loads(capsys.readouterr().out)
-    assert out["ok"] is False and out["schema"] == 1 and out["data"] == {}
+    assert out["ok"] is False
+    assert out["schema"] == 1
+    assert out["data"] == {}
     assert out["errors"][0]["code"] == "bad_input"
 
 
@@ -48,7 +50,8 @@ def test_ctrl_c_stops_serve_without_a_traceback(tmp_path):
     server = start_serve(tmp_path)
     server.send_signal(signal.SIGINT)
     rest = server.communicate(timeout=30)[1]
-    assert "Traceback" not in rest and server.returncode == 0
+    assert "Traceback" not in rest
+    assert server.returncode == 0
 
 
 def test_serve_trusts_no_forwarded_header_by_default(tmp_path):
@@ -119,13 +122,16 @@ def test_a_sqlite_error_in_boot_exits_1(monkeypatch, capsys):
 def test_key_create_list_and_revoke(capsys):
     code, created = run(capsys, "key:create", "--name", "crawler", "--quota", "10")
     key = created["data"]
-    assert code == 0 and key["key"].startswith("psk_")
+    assert code == 0
+    assert key["key"].startswith("psk_")
     code, listed = run(capsys, "key:list")
-    assert key["key"] not in json.dumps(listed) and listed["data"]["keys"][0]["monthly_quota"] == 10
+    assert key["key"] not in json.dumps(listed)
+    assert listed["data"]["keys"][0]["monthly_quota"] == 10
     assert run(capsys, "key:revoke", "99")[0] == 2
     assert run(capsys, "key:revoke", key["prefix"])[0] == 0
     code, again = run(capsys, "key:revoke", str(key["id"]))
-    assert code == 3 and again["errors"][0]["code"] == "already_revoked"
+    assert code == 3
+    assert again["errors"][0]["code"] == "already_revoked"
     assert run(capsys, "key:create", "--name", "x", "--quota", "0")[0] == 2
 
     run(capsys, "key:create", "--name", "a")
@@ -134,7 +140,8 @@ def test_key_create_list_and_revoke(capsys):
     conn.execute("UPDATE api_keys SET prefix = 'psk_same' WHERE revoked_at IS NULL")
     conn.close()
     code, out = run(capsys, "key:revoke", "psk_same")
-    assert code == 2 and out["errors"][0]["code"] == "ambiguous_key"
+    assert code == 2
+    assert out["errors"][0]["code"] == "ambiguous_key"
 
 
 def test_an_os_error_from_the_secret_key_exits_1_with_a_fix(monkeypatch, capsys):
@@ -144,7 +151,8 @@ def test_an_os_error_from_the_secret_key_exits_1_with_a_fix(monkeypatch, capsys)
     monkeypatch.setattr(keyfile, "load_secret_key", denied)
     assert cli.main(["serve", "--json"]) == 1
     [problem] = json.loads(capsys.readouterr().out)["errors"]
-    assert problem["code"] == "boot_failed" and "Permission denied" in problem["message"]
+    assert problem["code"] == "boot_failed"
+    assert "Permission denied" in problem["message"]
     assert problem["fix"].endswith(f"chown -R {os.getuid()} {settings().data_dir}")
 
 
@@ -161,7 +169,8 @@ def test_a_failed_chromium_path_launch_names_the_path(monkeypatch):
 def test_a_full_key_error_shows_only_8_chars_of_the_ref(capsys):
     ref = "psk_" + "a1" * 20
     code, out = run(capsys, "key:revoke", ref)
-    assert code == 2 and ref not in json.dumps(out) + capsys.readouterr().err
+    assert code == 2
+    assert ref not in json.dumps(out) + capsys.readouterr().err
     assert ref[:8] in out["errors"][0]["fix"]
 
 
@@ -175,7 +184,8 @@ def test_owner_reset_ends_the_sessions_and_prints_a_setup_url(app_client, capsys
     body = {"token": owner.new_token(settings().data_dir), "password": "twelve chars"}
     assert app_client.post("/admin/api/setup", json=body, headers=origin).status_code == 204
     code, out = run(capsys, "owner:reset")
-    assert code == 0 and out["data"]["setup_url"].startswith("http://127.0.0.1:8080/setup?token=")
+    assert code == 0
+    assert out["data"]["setup_url"].startswith("http://127.0.0.1:8080/setup?token=")
     assert app_client.post("/admin/api/logout", headers=origin).status_code == 401
     assert app_client.get("/admin/api/setup/status").json() == {"needs_setup": True}
 
@@ -196,7 +206,9 @@ def test_serve_warns_about_a_short_env_key_on_a_public_bind(
     monkeypatch.setattr(cli._ReadyServer, "run", lambda self: None)
     assert cli.main(["serve"]) == 0
     err = capsys.readouterr().err
-    assert ("env:1" in err) is warned and "tiny-k3y" not in err and "env:2" not in err
+    assert ("env:1" in err) is warned
+    assert "tiny-k3y" not in err
+    assert "env:2" not in err
 
 
 @pytest.mark.parametrize(
@@ -204,7 +216,8 @@ def test_serve_warns_about_a_short_env_key_on_a_public_bind(
 )
 def test_key_create_refuses_the_names_that_the_admin_api_refuses(capsys, name):
     code, out = run(capsys, "key:create", "--name", name)
-    assert code == 2 and out["errors"][0]["code"] == "bad_input"
+    assert code == 2
+    assert out["errors"][0]["code"] == "bad_input"
     assert run(capsys, "key:list")[1]["data"]["keys"] == []
 
 
@@ -270,14 +283,16 @@ def test_a_limit_that_is_not_a_number_says_so(capsys):
 def test_a_bad_key_create_input_has_a_fix_for_the_terminal(capsys, argv, fix):
     assert cli.main(["key:create", *argv]) == 2
     err = capsys.readouterr().err
-    assert f"  Fix: {fix}" in err and "leave it empty" not in err
+    assert f"  Fix: {fix}" in err
+    assert "leave it empty" not in err
 
 
 def test_revoking_a_revoked_key_has_a_fix(capsys):
     key = run(capsys, "key:create", "--name", "crawler")[1]["data"]
     run(capsys, "key:revoke", key["prefix"])
     code, out = run(capsys, "key:revoke", key["prefix"])
-    assert code == 3 and out["errors"][0]["fix"] == "No action is necessary. The key stays revoked."
+    assert code == 3
+    assert out["errors"][0]["fix"] == "No action is necessary. The key stays revoked."
 
 
 def test_key_revoke_prints_the_name_on_one_line(capsys):
@@ -294,7 +309,8 @@ def test_status_prints_one_line_for_each_browser(database, monkeypatch, capsys):
     monkeypatch.setattr(cli, "camoufox_present", lambda: False)
     assert cli.main(["status"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert "chromium: ready" in lines and "camoufox: not installed" in lines
+    assert "chromium: ready" in lines
+    assert "camoufox: not installed" in lines
     assert not any(line.startswith("browsers") for line in lines)
 
 

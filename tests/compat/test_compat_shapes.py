@@ -22,7 +22,7 @@ def load_shapes() -> list[dict]:
 
 def test_shapes_cover_every_supported_param():
     seen = {param for shape in load_shapes() for param in shape["params"]}
-    assert SUPPORTED <= seen, f"params with no shape: {sorted(SUPPORTED - seen)}"
+    assert seen >= SUPPORTED, f"params with no shape: {sorted(SUPPORTED - seen)}"
 
 
 def test_shapes_point_at_the_fixture_server():

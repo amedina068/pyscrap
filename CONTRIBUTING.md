@@ -17,7 +17,14 @@ The project pins `playwright==1.62.*` and `camoufox==0.5.9`. A new browser build
 
 ## Tests
 
-- Run `scripts/ci-local.sh` before each push. CI runs the same script: the lock check, ruff, pytest without browsers (in parallel with `-n auto`), the web checks, `npm audit --omit=dev`, shellcheck and actionlint.
+- Run `scripts/ci-local.sh` before each push. CI runs the same script. The script runs these checks:
+  - The lock check: `uv lock --check`.
+  - `ruff check` with the rule set in `pyproject.toml`, and `ruff format --check`. The rule set includes pycodestyle, Pyflakes, isort, pyupgrade, bugbear, pydocstyle, flake8-bandit (S), Pylint (PL), Ruff (RUF) and the other families in `select`.
+  - mypy in strict mode with the pydantic plugin on `src/`.
+  - pytest without browsers, in parallel with `-n auto`. The run fails when the branch coverage of `src/pyscrap` is less than the floor in the script.
+  - The web checks and `npm audit --omit=dev`.
+  - shellcheck and actionlint.
+- If a line needs a `noqa`, name the rule and write the reason on the same line.
 - CI also runs `scripts/gitleaks.sh history`. It scans each commit for secrets in a container, so it needs Docker. Run it before you push a branch with new commits.
 - If you change an admin API route, run `scripts/api-types.sh` and commit `web/src/api-types.ts`. The gate fails when the file is old.
 - Run the browser tests with `uv run pytest -m browser`. They skip when Chromium or Camoufox is missing.
@@ -33,8 +40,9 @@ The project pins `playwright==1.62.*` and `camoufox==0.5.9`. A new browser build
 The full gate takes 1 to 2 minutes. While you change the code, use these shorter steps:
 
 1. Lint and format: `uv run ruff check --fix && uv run ruff format`.
-2. Run the tests without browsers: `uv run pytest -q -m "not browser" -n auto`.
-3. Run one test: `uv run pytest -q tests/test_cli.py::test_no_subcommand_runs_serve`.
+2. Check the types: `uv run mypy`.
+3. Run the tests without browsers: `uv run pytest -q -m "not browser" -n auto`.
+4. Run one test: `uv run pytest -q tests/test_cli.py::test_no_subcommand_runs_serve`.
 
 Run `scripts/ci-local.sh` one time before you push.
 

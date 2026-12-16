@@ -50,7 +50,8 @@ def test_a_failed_token_write_at_startup_exits_1(monkeypatch, capsys):
     monkeypatch.setenv("PYSCRAP_PORT", "0")
     assert cli.main([]) == 1
     err = capsys.readouterr().err
-    assert "Traceback" not in err and "✗ pyscrap cannot write the setup token" in err
+    assert "Traceback" not in err
+    assert "✗ pyscrap cannot write the setup token" in err
 
 
 def test_setup_url_and_install_write_a_new_token(capsys):
@@ -64,7 +65,8 @@ def test_setup_url_and_install_write_a_new_token(capsys):
     add_owner()
     assert run(capsys, "install")[1]["data"] == {"status": "exists"}
     code, out = run(capsys, "setup-url")
-    assert code == 3 and out["errors"][0]["code"] == "owner_exists"
+    assert code == 3
+    assert out["errors"][0]["code"] == "owner_exists"
 
 
 @pytest.mark.real_scrypt

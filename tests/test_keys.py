@@ -20,9 +20,12 @@ def test_create_returns_the_key_once_and_list_has_no_hash(conn, frozen_clock):
     stored = conn.execute("SELECT hash FROM api_keys").fetchone()[0]
     assert stored == hashlib.sha256(created["key"].encode()).hexdigest()
     [listed] = keys.list_keys(conn)
-    assert "hash" not in listed and "key" not in listed
-    assert created["key"] not in str(listed) and stored not in str(listed)
-    assert listed["prefix"] == created["prefix"] and listed["monthly_quota"] == 100
+    assert "hash" not in listed
+    assert "key" not in listed
+    assert created["key"] not in str(listed)
+    assert stored not in str(listed)
+    assert listed["prefix"] == created["prefix"]
+    assert listed["monthly_quota"] == 100
 
 
 def test_revoke_by_id_or_prefix_sets_revoked_at(conn, frozen_clock):

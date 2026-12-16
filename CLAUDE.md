@@ -4,7 +4,8 @@ These rules record traps that cost time before. Read README.md and CONTRIBUTING.
 
 ## Gates
 
-- Run `./scripts/ci-local.sh` before each commit.
+- Run `./scripts/ci-local.sh` before each commit. It runs ruff with the rule set in `pyproject.toml`, mypy strict with the pydantic plugin, and pytest with a branch coverage floor.
+- Do not lower the coverage floor or add a `noqa` to pass the gate. If a `noqa` is necessary, write the reason on the same line.
 - If you change a browser path, also run `uv run pytest -q -m browser`.
 - If you change SSRF or browser launch code, also run `scripts/image-smoke.sh`. The image Chromium is not your system Chromium.
 - Give every pytest marker a CI job that selects it and fails on skip (`PYSCRAP_REQUIRE_BROWSERS=1`).
@@ -41,6 +42,7 @@ These rules record traps that cost time before. Read README.md and CONTRIBUTING.
 ## Secrets and input
 
 - Send every error and log text that can hold a URL through `redact()`. Test it with encoded separators and nested URLs.
+- Do not log a traceback, for example with `log.exception`. Its text can hold a secret. Log the first line of the error through `redact()`.
 - Compare secrets as bytes. `hmac.compare_digest` raises on a non-ASCII `str`.
 - Put input rules in the domain function, for example `keys.create`, not in one of its callers.
 - Put security headers in middleware. Set `forwarded_allow_ips` explicitly. Do not rely on a server default.

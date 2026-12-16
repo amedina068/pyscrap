@@ -35,7 +35,7 @@ async def writer(database):
 
 
 async def until(check) -> None:
-    while not check():
+    while not check():  # noqa: ASYNC110 (the state sets no event)
         await asyncio.sleep(0.01)
 
 
@@ -50,7 +50,8 @@ async def test_a_bad_row_loses_only_itself(writer, caplog):
         requestlog.put(row(status=status))
     await requestlog.drain()
     assert await logged(writer) == [("example.com", 200), ("example.com", 201)]
-    assert requestlog.dropped() == 1 and "the request log lost one row" in caplog.text
+    assert requestlog.dropped() == 1
+    assert "the request log lost one row" in caplog.text
 
 
 async def test_rows_coalesce_for_up_to_1_s(writer, monkeypatch):
@@ -137,8 +138,7 @@ def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch
 async def test_a_cancelled_scrape_writes_one_row(writer, target):
     p = parse_scrape_params({"url": f"{target.url}/hold", "render_js": "false"})
     task = asyncio.create_task(run_scrape(p, {}, "env:1", database=None))
-    while not target.requests:
-        await asyncio.sleep(0.01)
+    await until(lambda: target.requests)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -167,7 +167,8 @@ async def test_an_error_that_escapes_logs_500_not_499(writer, target, monkeypatc
     await requestlog.drain()
     assert outcome.response.status_code == 500
     assert await logged(writer, "status, kind") == [(500, "target_error")]
-    assert "ValueError" in caplog.text and "SENTINEL" not in caplog.text
+    assert "ValueError" in caplog.text
+    assert "SENTINEL" not in caplog.text
 
 
 def add_rows(conn, created_at, count):
@@ -201,7 +202,8 @@ async def test_the_purge_deletes_old_rows_in_chunks_of_5000(database, frozen_clo
     assert await requestlog.purge(database, days=14) == 12_000
     monkeypatch.setattr(asyncio, "sleep", sleep)
     assert conn.execute("SELECT COUNT(*) FROM request_log").fetchone()[0] == 10
-    assert len(commits) == 3 and pauses == [0.05, 0.05]  # other writers get a turn
+    assert len(commits) == 3
+    assert pauses == [0.05, 0.05]
     add_rows(conn, "2025-12-01T00:00:00Z", 1)
     requestlog.start(database)  # the hourly loop runs one purge at start
     count = "SELECT COUNT(*) FROM request_log"

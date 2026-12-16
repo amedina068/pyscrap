@@ -15,7 +15,9 @@ missing() {
 uv lock --check
 uv run ruff check
 uv run ruff format --check
-uv run pytest -q -m "not browser" -n auto
+uv run mypy
+# Branch coverage of src/pyscrap without the browser tests. The floor is the measured value.
+uv run pytest -q -m "not browser" -n auto --cov --cov-report=term:skip-covered --cov-fail-under=91
 
 # The admin web app. If node is missing, the Python gate still runs.
 if command -v npm >/dev/null; then

@@ -93,13 +93,13 @@ async def test_an_exception_or_a_cancel_releases_the_slot(conn, database, monkey
     transport = httpx.ASGITransport(app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         # The sandbox middleware turns a cancel into an other error.
-        with pytest.raises(BaseException):  # noqa: B017
+        with pytest.raises(BaseException):  # noqa: B017, PT011 (any error type)
             await client.get("/api/v1/", params={"api_key": key["key"], "url": "http://a.test/"})
     assert app.state.in_flight[key["id"]] == 0
 
 
 @pytest.mark.parametrize(
-    "path, params, status, added",
+    ("path", "params", "status", "added"),
     [
         ("/html", {}, 200, 1),
         ("/status/404", {}, 404, 1),
@@ -126,9 +126,15 @@ def test_a_failed_usage_write_keeps_the_target_answer(
     app_client, conn, target, monkeypatch, caplog
 ):
     async def locked(database, key_id):
-        raise sqlite3.OperationalError("database is locked")
+        raise sqlite3.OperationalError("locked by http://u:p@example.com/?api_key=x\nsecond line")
 
     monkeypatch.setattr(db, "add_usage", locked)
     key = keys.create(conn, "a")["key"]
     assert scrape(app_client, key, f"{target.url}/html").status_code == 200
-    assert "usage write failed" in caplog.text and key not in caplog.text
+    # One redacted line with no traceback. The test client logs the request URL itself.
+    [record] = [r for r in caplog.records if r.name == "pyscrap" and r.levelname == "ERROR"]
+    message = record.getMessage()
+    assert message.startswith("usage write failed key_id=1: locked by http://")
+    assert record.exc_info is None
+    for secret in (key, "u:p", "api_key=x", "second line"):
+        assert secret not in message

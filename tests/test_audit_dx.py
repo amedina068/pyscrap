@@ -41,9 +41,11 @@ def test_a_bad_setting_exits_2_with_the_variable_name_and_no_traceback(
     out = capsys.readouterr()
     [problem] = json.loads(out.out)["errors"]
     assert problem["code"] == "bad_setting"
-    assert problem["message"].startswith(f"{name}: ") and text in problem["message"]
+    assert problem["message"].startswith(f"{name}: ")
+    assert text in problem["message"]
     assert problem["fix"] == FIX
-    assert "Traceback" not in out.err and f"✗ {name}: " in out.err
+    assert "Traceback" not in out.err
+    assert f"✗ {name}: " in out.err
 
 
 def test_a_bad_api_keys_value_is_not_printed(monkeypatch, capsys):
@@ -90,7 +92,8 @@ def test_a_missing_data_dir_gets_a_fix_that_does_not_chown_the_parent(monkeypatc
         problem = cli.write_problem(data_dir)
     finally:
         parent.chmod(0o700)
-    assert "-R" not in problem["fix"] and f"chown {os.getuid()} {parent}" not in problem["fix"]
+    assert "-R" not in problem["fix"]
+    assert f"chown {os.getuid()} {parent}" not in problem["fix"]
     assert problem["fix"].endswith(f"sudo install -d -m 700 -o {os.getuid()} {data_dir}")
 
 
@@ -133,12 +136,24 @@ def test_the_gate_runs_pytest_in_parallel_and_audits_the_runtime_npm_packages():
     assert any(name.startswith("pytest-xdist") for name in dev)
 
 
+def test_the_gate_runs_mypy_and_checks_the_branch_coverage():
+    gate = repo_text("scripts/ci-local.sh")
+    assert "\nuv run mypy\n" in gate
+    assert re.search(r"pytest .*--cov --cov-report=\S+ --cov-fail-under=\d+\n", gate)
+    project = tomllib.loads(repo_text("pyproject.toml"))
+    dev = project["dependency-groups"]["dev"]
+    assert {name.split(">")[0] for name in dev} >= {"mypy", "pytest-cov"}
+    assert project["tool"]["coverage"]["run"]["branch"] is True
+
+
 def test_contributing_gives_the_fast_loop_the_secret_scan_and_the_dev_proxy_setting():
     text = repo_text("CONTRIBUTING.md")
     fast = text.split("## Fast loop", 1)[1].split("\n## ", 1)[0]
-    assert "uv run ruff check" in fast and '-m "not browser" -n auto' in fast
+    assert "uv run ruff check" in fast
+    assert '-m "not browser" -n auto' in fast
     assert "scripts/gitleaks.sh history" in text
-    assert "PYSCRAP_API" in text and "PYSCRAP_API" in repo_text("web/vite.config.ts")
+    assert "PYSCRAP_API" in text
+    assert "PYSCRAP_API" in repo_text("web/vite.config.ts")
 
 
 def test_the_dockerfile_pins_the_camoufox_build_that_the_locked_package_pairs_with():
@@ -161,7 +176,8 @@ LIMITS = ["--memory 3g", "--pids-limit 1024", "--tmpfs /tmp:size=512m"]
 @pytest.mark.parametrize("name", ["docker-compose.yml", "docker-compose.image.yml"])
 def test_compose_limits_memory_processes_and_tmp(name):
     text = repo_text(name)
-    assert "mem_limit: 3g" in text and "pids_limit: 1024" in text
+    assert "mem_limit: 3g" in text
+    assert "pids_limit: 1024" in text
     assert "- /tmp:size=512m" in text
 
 
@@ -183,9 +199,11 @@ def test_every_docker_run_of_the_docs_and_install_restarts_and_limits_the_contai
 
 def test_the_readme_gives_compose_a_pinned_upgrade_and_a_rollback():
     readme = repo_text("README.md")
-    assert "docker-compose.image.yml" in readme and "install.sh" in readme
+    assert "docker-compose.image.yml" in readme
+    assert "install.sh" in readme
     upgrade = readme.split("## Upgrade", 1)[1].split("\n## ", 1)[0]
-    assert "ghcr.io/amedina068/pyscrap:0.1.0" in upgrade and "To roll back" in upgrade
+    assert "ghcr.io/amedina068/pyscrap:0.1.0" in upgrade
+    assert "To roll back" in upgrade
     # The publish workflow pushes the version tag that the rollback uses.
     publish = repo_text(".github/workflows/docker-publish.yml")
     assert "${{ env.IMAGE }}:${{ steps.version.outputs.version }}\n" in publish

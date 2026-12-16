@@ -64,7 +64,7 @@ def check_version(
     (tree / "CODE_OF_CONDUCT.md").write_text(f"To report misconduct, write to {contact}.")
     script = tree / "scripts" / "check-version.sh"
     env = {"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(output), "GITHUB_REF_TYPE": ref_type}
-    return subprocess.run([script, tag], capture_output=True, text=True, env=env)
+    return subprocess.run([script, tag], capture_output=True, text=True, env=env, check=False)
 
 
 def test_check_version_passes_the_pyproject_tag_and_writes_the_version(tmp_path):
@@ -112,7 +112,7 @@ def test_ci_local_fails_in_ci_when_npm_is_missing(tmp_path):
         (tmp_path / tool).symlink_to(f"/usr/bin/{tool}")
     env = {"PATH": str(tmp_path), "CI": "true"}
     result = subprocess.run(
-        [ROOT / "scripts" / "ci-local.sh"], capture_output=True, text=True, env=env
+        [ROOT / "scripts" / "ci-local.sh"], capture_output=True, text=True, env=env, check=False
     )
     assert result.returncode == 1
     assert "npm is missing, so the web checks did not run." in result.stderr

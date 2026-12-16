@@ -20,7 +20,7 @@ def test_first_load_creates_a_private_key(tmp_path):
     assert keyfile.load_secret_key(tmp_path / "data") == key
 
 
-@pytest.mark.parametrize("name, bad, fix", [("secret_key", 0o644, 600), ("", 0o755, 700)])
+@pytest.mark.parametrize(("name", "bad", "fix"), [("secret_key", 0o644, 600), ("", 0o755, 700)])
 def test_load_refuses_open_permissions(tmp_path, name, bad, fix):
     keyfile.load_secret_key(tmp_path)
     path = tmp_path / ".secrets" / name

@@ -145,7 +145,8 @@ async def test_a_host_with_a_held_solve_lock_keeps_its_mark(monkeypatch):
     cloudflare.mark_stealth_host("a.example.com")
     async with cloudflare._solve_locks.setdefault(key, asyncio.Lock()):
         cloudflare.mark_stealth_host("b.example.com")
-        assert key in cloudflare._stealth_until and key in cloudflare._solve_locks
+        assert key in cloudflare._stealth_until
+        assert key in cloudflare._solve_locks
 
 
 async def test_the_clearances_keep_at_most_the_cap(monkeypatch):
@@ -179,7 +180,8 @@ async def test_a_failed_close_step_does_not_skip_the_other_step(failing):
     with pytest.raises(RuntimeError, match=failing):
         await cloudflare.close()
     assert calls == ["egress", "camoufox"]
-    assert cloudflare._egress is None and cloudflare._camoufox is None
+    assert cloudflare._egress is None
+    assert cloudflare._camoufox is None
 
 
 # --- The page reads and the HTML cap ---------------------------------------------------

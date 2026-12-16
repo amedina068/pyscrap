@@ -27,7 +27,7 @@ def via(target, path: str = "/html") -> str:
     return target.url.replace("127.0.0.1", "site.example.com") + path
 
 
-@pytest.mark.parametrize("wrong_password, status, hits", [(False, 200, 1), (True, 407, 0)])
+@pytest.mark.parametrize(("wrong_password", "status", "hits"), [(False, 200, 1), (True, 407, 0)])
 async def test_the_fixture_proxy_counts_a_curl_request(proxy, target, wrong_password, status, hits):
     proxy.wrong_password = wrong_password
     async with AsyncSession() as session:
@@ -82,17 +82,19 @@ async def test_an_unknown_host_is_a_fetch_error(proxy, guarded, with_proxy):
     user_proxy = fetch.Proxy(1, proxy.url) if with_proxy else None
     with pytest.raises(fetch.FetchError) as error:
         await fetch.fetch_http("http://lan.example.com/", {}, 5, proxy=user_proxy)
-    assert error.value.kind == fetch.TARGET_ERROR and proxy.hits == 0
+    assert error.value.kind == fetch.TARGET_ERROR
+    assert proxy.hits == 0
 
 
-@pytest.mark.parametrize("password, plain", [("pw-S3CRET", "pw-S3CRET"), ("p%40ss", "p@ss")])
+@pytest.mark.parametrize(("password", "plain"), [("pw-S3CRET", "pw-S3CRET"), ("p%40ss", "p@ss")])
 async def test_the_proxy_password_is_not_in_the_error(password, plain):
     # curl puts a URL with an unknown scheme in its error text.
     bad = fetch.Proxy(1, f"socks9://user:{password}@127.0.0.1:1")
     with pytest.raises(fetch.FetchError) as error:
         await fetch.fetch_http("http://site.example.com/", {}, 5, proxy=bad)
     for text in (str(error.value), repr(bad)):
-        assert password not in text and plain not in text
+        assert password not in text
+        assert plain not in text
     assert "socks9://user:***@proxy" in str(error.value)  # No proxy host or port.
 
 
@@ -112,7 +114,8 @@ async def test_a_browser_sends_the_request_through_the_proxy(proxy, target, guar
             result = await cloudflare.browse(
                 via(target), {}, deadline, proxy=fetch.Proxy(1, proxy.url)
             )
-        assert result.status == 200 and "Hello fixture" in result.text
+        assert result.status == 200
+        assert "Hello fixture" in result.text
         assert via(target) in proxy.targets
     finally:
         await (fetch.close_browser() if name == "chromium" else cloudflare.close())
@@ -134,11 +137,14 @@ async def test_a_clearance_belongs_to_the_proxy_that_solved_it(proxy, target, mo
 
     monkeypatch.setattr(cloudflare, "browse", browse)
     assert await cloudflare.fetch_plain(via(target, "/challenge"), host, {}, 5, proxy=two) == "page"
-    assert solved == [two] and "Cookie" not in target.requests[0]["headers"]
-    assert cloudflare.is_stealth_host(host, two) and not cloudflare.is_stealth_host(host)
+    assert solved == [two]
+    assert "Cookie" not in target.requests[0]["headers"]
+    assert cloudflare.is_stealth_host(host, two)
+    assert not cloudflare.is_stealth_host(host)
     cloudflare.drop_proxy(1)
     cloudflare.drop_proxy(2)
-    assert cloudflare.clearance_for(host, one) is None and not cloudflare.is_stealth_host(host, two)
+    assert cloudflare.clearance_for(host, one) is None
+    assert not cloudflare.is_stealth_host(host, two)
     assert (host, "2") not in cloudflare._solve_locks
 
 
@@ -149,7 +155,7 @@ LOOPBACK += [("chromium", "/worker?h=%5B::1%5D")] + [
 
 
 @pytest.mark.browser
-@pytest.mark.parametrize("name, path", LOOPBACK)
+@pytest.mark.parametrize(("name", "path"), LOOPBACK)
 async def test_a_proxied_page_cannot_reach_the_loopback_of_this_host(
     proxy, guarded, monkeypatch, name, path
 ):
@@ -191,7 +197,7 @@ def silent_proxy():
 
 
 @pytest.mark.parametrize(
-    "dead, message",
+    ("dead", "message"),
     [
         ("silent", "The target did not answer in 1 s through the proxy qa-proxy"),
         ("closed", "The target could not be read through the proxy qa-proxy: curl: (7) "),
@@ -203,5 +209,6 @@ async def test_a_proxy_error_names_the_proxy(silent_proxy, database, dead, messa
     params = {"url": "http://site.example.com/", "render_js": "false", "timeout": "1000"}
     outcome = await run_scrape(parse_scrape_params(params), {}, "env:1", database=database)
     body = json.loads(outcome.response.body)["message"]
-    assert outcome.response.status_code == 500 and body.startswith(message)
+    assert outcome.response.status_code == 500
+    assert body.startswith(message)
     assert outcome.error == body  # The log row stores the same text.

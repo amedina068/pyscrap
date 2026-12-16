@@ -46,7 +46,7 @@ async def test_a_rebound_host_is_forbidden_after_the_ttl(dns, frozen_clock):
 
 
 @pytest.mark.parametrize(
-    "address, public",
+    ("address", "public"),
     [(PUBLIC_IP, True), ("64:ff9b::5db8:d822", True), ("2002:5db8:d822::", True)]
     + [(a, False) for a in ("::127.0.0.1", "64:ff9b::a00:1", "2002:a00:1::", "::ffff:10.0.0.1")]
     + [(a, False) for a in ("::ffff:0:a00:1", "fec0::1", "ff0e::1", "239.1.2.3")],
@@ -131,7 +131,7 @@ def pin(monkeypatch, hosts: set[str]) -> None:
 
 
 @pytest.mark.parametrize(
-    "line, answer",
+    ("line", "answer"),
     [
         ("GET http://site.example.com:PORT/html", b"HTTP/1.0 200"),
         ("GET http://lan.example.com:PORT/html", b"HTTP/1.1 403"),
@@ -160,7 +160,7 @@ WORKER_HOSTS = ["", "?h=localhost", "?h=127.0.0.1", "?h=%5B::1%5D"]
 
 @pytest.mark.browser
 @pytest.mark.parametrize(
-    "browser, path, listener_ip, reached",
+    ("browser", "path", "listener_ip", "reached"),
     [
         ("chromium", "/ws", "127.0.0.1", False),
         ("chromium", "/sw", "127.0.0.1", False),
@@ -189,7 +189,8 @@ def test_a_page_cannot_reach_a_private_listener(
     assert response.status_code == 200
     assert (pages.hits > 0) is reached
     # The lifespan closed the browsers and their egress proxies.
-    assert fetch._egress is None and cloudflare._egress is None
+    assert fetch._egress is None
+    assert cloudflare._egress is None
 
 
 @pytest.mark.browser

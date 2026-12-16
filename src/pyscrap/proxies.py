@@ -202,7 +202,7 @@ async def url_of(database: Database, proxy_id: int) -> str | None:
     return url
 
 
-async def pick(database: Database, premium: bool, country: str) -> fetch.Proxy | None:
+async def pick(database: Database, *, premium: bool, country: str) -> fetch.Proxy | None:
     """The next proxy for a scrape. None means direct: the pool has no enabled proxy.
 
     No match raises PoolError. A direct fetch there would show the IP of this host.

@@ -38,6 +38,7 @@ def test_the_log_host_filter_finds_the_host_in_any_form(admin, host):
     rows = [ROW, {**ROW, "host": "other.example.org"}, ROW]
     conn.executemany(requestlog.INSERT, [[r[c] for c in requestlog.COLUMNS] for r in rows])
     conn.commit()
+    conn.close()
     ids = [r["id"] for r in admin.get("/admin/api/log", params={"host": host}).json()["rows"]]
     assert ids == [3, 1]
 
@@ -64,14 +65,14 @@ def test_a_bad_proxy_url_gives_422_with_the_same_message(admin):
 
 
 @pytest.mark.parametrize(
-    "label, message",
+    ("label", "message"),
     [
         ("", "Type a label."),
         ("   ", "Type a label."),
         ("x" * 101, "Use 100 characters or fewer."),
         ("a\x07b", "Remove the control and invisible characters from the label."),
-        ("a‮b", "Remove the control and invisible characters from the label."),
-        ("a​b", "Remove the control and invisible characters from the label."),
+        ("a\u202eb", "Remove the control and invisible characters from the label."),
+        ("a\u200bb", "Remove the control and invisible characters from the label."),
     ],
 )
 def test_a_bad_proxy_label_gives_422_with_plain_text(admin, label, message):

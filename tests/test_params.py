@@ -22,9 +22,9 @@ def test_unsupported_param_with_a_false_value_passes(value):
 
 
 def test_missing_url_and_bad_rules_fail():
-    with pytest.raises(ParamError, match="^The url parameter is required$"):
+    with pytest.raises(ParamError, match=r"^The url parameter is required$"):
         parse_scrape_params({"render_js": "false"})
-    with pytest.raises(ParamError, match="^extract_rules is not valid JSON: "):
+    with pytest.raises(ParamError, match=r"^extract_rules is not valid JSON: "):
         parse_scrape_params({"url": URL, "extract_rules": "{title"})
 
 
@@ -58,7 +58,7 @@ HOST = "The URL has a host that is not valid"
 
 
 @pytest.mark.parametrize(
-    "url, message",
+    ("url", "message"),
     [
         ("http://127.0.0.1:18084\\@example.com/", BAD_CHAR),
         ("http://169.254.169.254\\@example.com/latest/meta-data/", BAD_CHAR),

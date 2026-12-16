@@ -69,7 +69,7 @@ def test_purge_searches_the_created_index(conn):
 
 
 @pytest.mark.parametrize(
-    "column, index", [("key_label", "request_log_label"), ("host", "request_log_host")]
+    ("column", "index"), [("key_label", "request_log_label"), ("host", "request_log_host")]
 )
 def test_log_filter_pages_by_its_index(conn, column, index):
     # Without the index, SQLite walks the rowid range and filters every row.
@@ -83,7 +83,7 @@ def test_log_filter_pages_by_its_index(conn, column, index):
 
 
 @pytest.mark.parametrize(
-    "keyset, params", [("", ()), ("AND id < ? ", (1000,))], ids=["first", "next"]
+    ("keyset", "params"), [("", ()), ("AND id < ? ", (1000,))], ids=["first", "next"]
 )
 def test_errors_only_needs_the_literal_for_the_partial_index(conn, keyset, params):
     query = "SELECT * FROM request_log WHERE status >= {} " + keyset + "ORDER BY id DESC LIMIT 50"

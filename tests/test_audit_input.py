@@ -178,3 +178,38 @@ async def test_the_reservation_is_one_statement_that_stops_at_the_quota(database
     reserve = partial(app_module._reserve, key_id=key_id, month="2026-01", quota=1)
     results = await asyncio.gather(*(database.write(reserve) for _ in range(5)))
     assert sorted(results) == [False] * 4 + [True]
+
+
+TOO_LARGE = {"message": "The request body is too large.", "field": ""}
+
+
+def chunks(size: int):
+    for _ in range(size // 1024):
+        yield b" " * 1024
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize(
+    "path, size, status",
+    [
+        ("/admin/api/login", 64 * 1024 + 1024, 413),
+        ("/admin/api/setup", 64 * 1024 + 1024, 413),
+        ("/admin/api/playground", 1024 * 1024, 422),
+        ("/admin/api/playground", 4 * 1024 * 1024 + 1024, 413),
+    ],
+)
+def test_an_admin_body_over_the_limit_gets_413(app_client, path, size, status, streamed):
+    body = chunks(size) if streamed else b" " * size
+    headers = {**ORIGIN, "content-type": "application/json"}
+    response = app_client.post(path, content=body, headers=headers)
+    assert response.status_code == status
+    if status == 413:
+        assert response.json() == TOO_LARGE
+        assert response.headers["cache-control"] == "no-store"
+
+
+def test_the_login_password_and_the_setup_token_have_a_max_length(app_client):
+    login = app_client.post("/admin/api/login", json={"password": "x" * 1025}, headers=ORIGIN)
+    setup = app_client.post("/admin/api/setup", json={"token": "x" * 129}, headers=ORIGIN)
+    assert (login.status_code, login.json()["field"]) == (422, "password")
+    assert (setup.status_code, setup.json()["field"]) == (422, "token")

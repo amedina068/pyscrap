@@ -4,7 +4,7 @@ import asyncio
 from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .. import owner
 from . import auth, keys, log, playground, proxies, setup
@@ -19,7 +19,7 @@ for module in (keys, log, playground, proxies):
 
 
 class LoginBody(BaseModel):
-    password: str = ""
+    password: str = Field("", max_length=owner.MAX_PASSWORD)
 
 
 @public.post("/login")

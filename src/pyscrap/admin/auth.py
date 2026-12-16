@@ -28,7 +28,7 @@ BAD_ORIGIN = problem(
     "The Origin did not match the Host (a reverse proxy must pass the original Host header)."
 )
 BAD_HOST = problem("pyscrap does not accept this host name. Add the name to PYSCRAP_ALLOWED_HOSTS.")
-WRONG_PASSWORD = "Wrong password."
+WRONG_PASSWORD = "Wrong password."  # noqa: S105 (an error text, not a password)
 LAST_TRY = "Wrong password. One more wrong try blocks the login for 15 minutes."
 WRITES = ("POST", "PUT", "PATCH", "DELETE")
 MAX_FAILURES = 5

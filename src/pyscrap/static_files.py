@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
+from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Receive, Scope, Send
 
@@ -25,7 +26,7 @@ INDEX_HEADERS = {
 class _Assets(StaticFiles):
     """The Vite assets. Their names contain a content hash, so they never change."""
 
-    async def get_response(self, path: str, scope: Scope):
+    async def get_response(self, path: str, scope: Scope) -> Response:
         response = await super().get_response(path, scope)
         response.headers["X-Content-Type-Options"] = "nosniff"
         if response.status_code in (200, 304):

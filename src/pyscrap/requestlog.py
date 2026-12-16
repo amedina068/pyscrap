@@ -10,6 +10,7 @@ import sqlite3
 import time
 from datetime import timedelta
 from functools import partial
+from typing import Any
 from urllib.parse import urlsplit
 
 from . import clock
@@ -40,16 +41,16 @@ COLUMNS = [
 # Stdlib SQLite has no DELETE ... LIMIT, so the purge deletes by id.
 PURGE_CHUNK = 5000
 PURGE = (
-    "DELETE FROM request_log WHERE id IN (SELECT id FROM request_log"
+    "DELETE FROM request_log WHERE id IN (SELECT id FROM request_log"  # noqa: S608 (a constant)
     f" WHERE created_at < ? ORDER BY created_at LIMIT {PURGE_CHUNK})"
 )
-INSERT = f"INSERT INTO request_log ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})"
+INSERT = f"INSERT INTO request_log ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})"  # noqa: S608 (constants)
 
 
 class _Writer:
     def __init__(self, database: Database, size: int) -> None:
         self.database = database
-        self.queue: asyncio.Queue[dict] = asyncio.Queue(size)
+        self.queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(size)
         self.dropped = 0
         self.draining = False
         self.tasks = [asyncio.create_task(self._write_loop()), asyncio.create_task(self._purge())]
@@ -74,12 +75,12 @@ class _Writer:
                     batch.append(self.queue.get_nowait())
             try:
                 await self.database.write(partial(_insert, batch=batch))
-            except Exception:
+            except Exception:  # noqa: BLE001 (the retry logs each row that it loses)
                 await self._insert_one_by_one(batch)
             for _ in batch:
                 self.queue.task_done()
 
-    async def _insert_one_by_one(self, batch: list[dict]) -> None:
+    async def _insert_one_by_one(self, batch: list[dict[str, Any]]) -> None:
         """Retry each row in its own transaction, so one bad row loses only itself."""
         for row in batch:
             try:
@@ -89,7 +90,7 @@ class _Writer:
                 log.exception("the request log lost one row")
 
 
-def _insert(conn: sqlite3.Connection, batch: list[dict]) -> None:
+def _insert(conn: sqlite3.Connection, batch: list[dict[str, Any]]) -> None:
     conn.executemany(INSERT, [[row[name] for name in COLUMNS] for row in batch])
     # The newest row of each key wins, so each key gets one update.
     used = {row["key_id"]: row["created_at"] for row in batch if row["key_id"] is not None}
@@ -119,7 +120,7 @@ def start(database: Database, size: int = QUEUE_SIZE) -> None:
     _writer = _Writer(database, size)
 
 
-def put(row: dict) -> None:
+def put(row: dict[str, Any]) -> None:
     """Queue one row and never wait. With no writer, for example in a unit test, do nothing."""
     if _writer is None:
         return

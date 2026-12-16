@@ -22,7 +22,7 @@ class PlaygroundResult(TypedDict):
     binary: bool
 
 
-def _text(value: str | float | bool) -> str:
+def _text(value: str | float | bool) -> str:  # noqa: FBT001 (a value, not a flag)
     return str(value).lower() if isinstance(value, bool) else str(value)
 
 
@@ -48,7 +48,7 @@ async def playground(
         "status": response.status_code,
         "headers": {k: v for k, v in response.headers.items() if k.startswith("spb-")},
         "duration_ms": round((time.monotonic() - started) * 1000),
-        "body": note if binary else body[:MAX_BODY].decode(errors="replace"),
+        "body": note if binary else bytes(body[:MAX_BODY]).decode(errors="replace"),
         "truncated": not binary and len(body) > MAX_BODY,
         "binary": binary,
     }

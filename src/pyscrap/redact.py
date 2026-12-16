@@ -16,7 +16,7 @@ _PARAM = re.compile(rf"({_SEP})((?:(?!{_EQ}|{_SEP})\S)+)({_EQ})((?:(?!{_END})\S)
 _USERINFO = re.compile(r"(?<=://)[^/?#\s]+@")
 
 
-def _param(match: re.Match) -> str:
+def _param(match: re.Match[str]) -> str:
     name = match[2]
     for _ in range(3):
         name = unquote_plus(name)

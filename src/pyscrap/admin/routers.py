@@ -2,6 +2,7 @@
 
 import asyncio
 from functools import partial
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.openapi.utils import get_openapi
@@ -68,7 +69,7 @@ async def logout(request: Request) -> Response:
     return response
 
 
-def openapi() -> dict:
+def openapi() -> dict[str, Any]:
     """The schema of the admin routes. The app does not serve it. scripts/api-types.sh reads it."""
     return get_openapi(
         title="pyscrap admin API", version="1", routes=[*public.routes, *private.routes]

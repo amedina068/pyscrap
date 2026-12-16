@@ -60,7 +60,8 @@ def _immediate(conn: sqlite3.Connection) -> Iterator[None]:
 
 
 def _user_version(conn: sqlite3.Connection) -> int:
-    return conn.execute("PRAGMA user_version").fetchone()[0]
+    version: int = conn.execute("PRAGMA user_version").fetchone()[0]
+    return version
 
 
 def migrate(path: Path, folder: Traversable = MIGRATIONS) -> int:

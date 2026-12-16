@@ -1,12 +1,12 @@
 """The log API: keyset pages of request_log and the key labels."""
 
-from typing import TypedDict
+import sqlite3
+from typing import Annotated, TypedDict, cast
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Query, Request
 
 from .. import config, keys, requestlog
-from . import auth
 
 router = APIRouter()
 PAGE = 50
@@ -36,7 +36,14 @@ class LogPage(TypedDict):
     next_before: int | None
 
 
-def query(before=None, label="", host="", errors=False, floor=None) -> tuple[str, list]:
+def query(
+    before: int | None = None,
+    label: str = "",
+    host: str = "",
+    *,
+    errors: bool = False,
+    floor: int | None = None,
+) -> tuple[str, list[int | str]]:
     """The SQL of one page, newest first, with no COUNT and no OFFSET.
 
     `status >= 400` is a literal, so the partial index request_log_err can serve it.
@@ -45,20 +52,24 @@ def query(before=None, label="", host="", errors=False, floor=None) -> tuple[str
     where = [sql for sql, value in filters if value] + (["status >= 400"] if errors else [])
     clause = f" WHERE {' AND '.join(where)}" if where else ""
     columns = ", ".join(["id", *requestlog.COLUMNS])
-    sql = f"SELECT {columns} FROM request_log{clause} ORDER BY id DESC LIMIT {PAGE}"
+    sql = f"SELECT {columns} FROM request_log{clause} ORDER BY id DESC LIMIT {PAGE}"  # noqa: S608 (constants)
     return sql, [value for _, value in filters if value]
 
 
 @router.get("/log")
 async def page(
     request: Request,
-    before: int | None = Query(None, ge=1, le=auth.MAX_INT),
+    before: Annotated[int | None, Query(ge=1, le=keys.MAX_INT)] = None,
     label: str = "",
     host: str = "",
+    *,
     errors: bool = False,
 ) -> LogPage:
     host = _host(host)
-    return await request.app.state.db.read(lambda conn: _page(conn, before, label, host, errors))
+    found: LogPage = await request.app.state.db.read(
+        lambda conn: _page(conn, before, label, host, errors=errors)
+    )
+    return found
 
 
 def _host(text: str) -> str:
@@ -71,15 +82,18 @@ def _host(text: str) -> str:
     return (name or "").rstrip(".")
 
 
-def _page(conn, before: int | None, label: str, host: str, errors: bool) -> LogPage:
+def _page(
+    conn: sqlite3.Connection, before: int | None, label: str, host: str, *, errors: bool
+) -> LogPage:
     floor = None
     if sum(map(bool, (label, host, errors))) > 1:
         top = (
             before or conn.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM request_log").fetchone()[0]
         )
         before, floor = top, max(top - WINDOW, 1)
-    sql, args = query(before, label, host, errors, floor)
-    rows = keys.rows(conn, sql, tuple(args))
+    sql, args = query(before, label, host, errors=errors, floor=floor)
+    # The query selects the LogRow columns, so each row is a LogRow.
+    rows = cast("list[LogRow]", keys.rows(conn, sql, tuple(args)))
     # A short page of a window goes on below the window floor.
     end = floor if floor and floor > 1 else None
     return {"rows": rows, "next_before": rows[-1]["id"] if len(rows) == PAGE else end}

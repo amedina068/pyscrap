@@ -19,6 +19,7 @@ The project pins `playwright==1.62.*` and `camoufox==0.5.9`. A new browser build
 
 - Run `scripts/ci-local.sh` before each push. CI runs the same script: the lock check, ruff, pytest without browsers (in parallel with `-n auto`), the web checks, `npm audit --omit=dev`, shellcheck and actionlint.
 - CI also runs `scripts/gitleaks.sh history`. It scans each commit for secrets in a container, so it needs Docker. Run it before you push a branch with new commits.
+- If you change an admin API route, run `scripts/api-types.sh` and commit `web/src/api-types.ts`. The gate fails when the file is old.
 - Run the browser tests with `uv run pytest -m browser`. They skip when Chromium or Camoufox is missing.
 - The compat suite in `tests/compat/` uses the official ScrapingBee Python client. Each change to the scrape API must keep it green.
 - `scripts/image-smoke.sh` builds the image and checks it. `scripts/image-smoke.sh compat` runs the full compat suite in the image.

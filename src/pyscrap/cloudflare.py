@@ -23,20 +23,28 @@ import logging
 import time
 import warnings
 from dataclasses import dataclass
+from functools import partial
+
+from curl_cffi.requests import Cookies
+from playwright.async_api import Error as PlaywrightError
 
 from . import fetch
 from .config import settings
 from .egress import EgressProxy
 from .fetch import (
     CHALLENGE,
+    HOST_CACHE_MAX,
     TIMEOUT,
     FetchError,
     Result,
     _guard_route,
     check_target,
+    encode_page,
     fetch_http,
     ms_left,
     page_steps,
+    slot,
+    until,
     within,
     wrap_error,
 )
@@ -93,7 +101,27 @@ def is_stealth_host(host: str, proxy: fetch.Proxy | None = None) -> bool:
 
 
 def mark_stealth_host(host: str, proxy: fetch.Proxy | None = None) -> None:
-    _stealth_until[(host, _exit(proxy))] = time.time() + STEALTH_HOURS * 3600
+    _forget_old_marks()
+    key = (host, _exit(proxy))
+    # Insert again at the end, so the oldest mark is always first.
+    _stealth_until.pop(key, None)
+    _stealth_until[key] = time.time() + STEALTH_HOURS * 3600
+
+
+def _forget_old_marks() -> None:
+    """Forget the oldest expired marks and their solve locks.
+
+    Leave room for one more mark under HOST_CACHE_MAX. A mark with a held solve lock stays.
+    """
+    now = time.time()
+    while _stealth_until:
+        key = next(iter(_stealth_until))
+        if _stealth_until[key] > now and len(_stealth_until) < HOST_CACHE_MAX:
+            return
+        if (lock := _solve_locks.get(key)) and lock.locked():
+            return
+        del _stealth_until[key]
+        _solve_locks.pop(key, None)
 
 
 def drop_proxy(proxy_id: int) -> None:
@@ -137,12 +165,21 @@ async def _get_browser():
 async def close() -> None:
     global _camoufox, _browser, _egress
     # Hold the lock for the whole close, as fetch.close_browser does.
+    # Each step runs, also after a step that fails. The first error goes to the caller.
     async with _browser_lock:
-        if _egress is not None:  # First, so an error in the browser close cannot leak it.
-            await _egress.close()
-        if _camoufox is not None:
-            await _camoufox.__aexit__(None, None, None)
+        steps = (
+            _egress and _egress.close,
+            _camoufox and partial(_camoufox.__aexit__, None, None, None),
+        )
         _camoufox = _browser = _egress = None
+        failed = None
+        for step in filter(None, steps):
+            try:
+                await step()
+            except Exception as exc:
+                failed = failed or exc
+        if failed:
+            raise failed
 
 
 async def browse(
@@ -157,9 +194,9 @@ async def browse(
     """Open the URL in Camoufox, pass the challenge, keep the cookie. Each step ends at `deadline`."""
     global _slots
     _slots = _slots or asyncio.Semaphore(settings().stealth_concurrency)
-    await check_target(url, proxy)
+    await until(deadline, check_target, url, proxy)
 
-    async with _slots:
+    async with slot(_slots, deadline):
         browser = await fetch.ready(deadline, CHALLENGE, _get_browser)
         extra = {"proxy": proxy.playwright(), "service_workers": "block"} if proxy else {}
         try:
@@ -190,8 +227,11 @@ async def browse(
                         "**/*", lambda route: _guard_route(route, True, proxy, headers, url)
                     )
                 await page_steps(page, deadline, wait_for, wait_ms)
-                html = await _content(page)
-                user_agent = await _evaluate(page, "navigator.userAgent")
+                html = await _read(page, deadline, TIMEOUT, page.content)
+                content = encode_page(html)
+                user_agent = await _read(
+                    page, deadline, TIMEOUT, page.evaluate, "navigator.userAgent"
+                )
             except FetchError:
                 raise
             except Exception as exc:
@@ -206,7 +246,7 @@ async def browse(
             return Result(
                 status=status,
                 url=page.url,
-                content=html.encode(),
+                content=content,
                 content_type="text/html; charset=utf-8",
                 text=html,
             )
@@ -217,7 +257,7 @@ async def browse(
 async def _wait_past_challenge(page, deadline: float) -> None:
     # Check the title at least one time, also when the budget is spent.
     while True:
-        title = await _evaluate(page, "document.title") or ""
+        title = await _read(page, deadline, CHALLENGE, page.evaluate, "document.title") or ""
         if not any(marker in title for marker in MARKERS):
             return
         left = deadline - time.monotonic()
@@ -226,24 +266,18 @@ async def _wait_past_challenge(page, deadline: float) -> None:
         await page.wait_for_timeout(min(left, 1) * 1000)
 
 
-async def _evaluate(page, expression: str):
-    # A challenge reloads the page. An evaluate call during that reload fails,
-    # so wait for the new page and try again.
+async def _read(page, deadline: float, kind: str, step, *args):
+    """Await the page read `step(*args)`.
+
+    A challenge reloads the page, and a read during the reload fails. Wait for the new page
+    and read again, but only until `deadline`. Then raise a FetchError of `kind`.
+    """
     for _ in range(10):
         try:
-            return await page.evaluate(expression)
-        except Exception:
-            await page.wait_for_timeout(500)
-    return await page.evaluate(expression)
-
-
-async def _content(page) -> str:
-    for _ in range(10):
-        try:
-            return await page.content()
-        except Exception:
-            await page.wait_for_timeout(500)
-    return await page.content()
+            return await step(*args)
+        except PlaywrightError:
+            await page.wait_for_timeout(min(500, ms_left(deadline, kind)))
+    return await step(*args)
 
 
 def _looks_like_challenge(html: str) -> bool:
@@ -274,6 +308,7 @@ async def _keep_cookies(context, url: str, user_agent: str, exit_id: str) -> Non
             proxy=exit_id,
         )
     )
+    del _clearances[:-HOST_CACHE_MAX]  # The oldest clearance goes first.
     log.info("kept cf_clearance domain=%s", clearance["domain"])
 
 
@@ -281,19 +316,27 @@ async def _keep_cookies(context, url: str, user_agent: str, exit_id: str) -> Non
 
 
 async def fetch_plain(
-    url: str, host: str, headers: dict[str, str], timeout: float, proxy: fetch.Proxy | None = None
+    url: str,
+    host: str,
+    headers: dict[str, str],
+    timeout: float,
+    proxy: fetch.Proxy | None = None,
+    *,
+    deadline: float | None = None,
 ) -> Result:
     """Plain HTTP, with the kept cookie when there is one. Solve a challenge one time.
 
     One deadline covers the first HTTP request, the Camoufox solve and the second HTTP request.
+    It is `deadline` (time.monotonic) when it is set, else `timeout` seconds from now.
     """
-    deadline = time.monotonic() + timeout
+    if deadline is None:
+        deadline = time.monotonic() + timeout
     result = await _http_with_clearance(url, host, headers, deadline, proxy)
     if not is_challenge(result):
         return result
 
     mark_stealth_host(host, proxy)
-    async with _solve_locks.setdefault((host, _exit(proxy)), asyncio.Lock()):
+    async with slot(_solve_locks.setdefault((host, _exit(proxy)), asyncio.Lock()), deadline):
         # Another request can have solved the challenge while this one waited.
         if clearance_for(host, proxy) is None:
             log.info("challenge host=%s, opening Camoufox", host)
@@ -312,7 +355,10 @@ async def _http_with_clearance(
     if clearance is None:
         return await fetch_http(url, headers, timeout, proxy=proxy)
     merged = {**headers, "User-Agent": clearance.user_agent}
-    cookies = clearance.cookies
+    # With a domain, curl sends the cookies only to that domain, not to each redirect hop.
+    cookies = Cookies()
+    for name, value in clearance.cookies.items():
+        cookies.set(name, value, domain=clearance.domain)
     return await fetch_http(
         url, merged, timeout, cookies=cookies, impersonate="firefox", proxy=proxy
     )

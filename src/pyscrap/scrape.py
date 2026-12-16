@@ -1,8 +1,12 @@
 """Run one scrape: pick the transport, read the target, build the response."""
 
+import asyncio
+import functools
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 from fastapi.responses import JSONResponse, Response
@@ -19,6 +23,10 @@ log = logging.getLogger("pyscrap")
 
 # A scraped page must not run script on the origin of this server.
 SANDBOX = {"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"}
+
+# extract_rules runs in these threads, so a slow XPath does not stop the event loop.
+# A thread cannot be killed: past the deadline the request ends, but the XPath runs on.
+_extract_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pyscrap-extract")
 
 
 def error_response(status: int, message: str) -> JSONResponse:
@@ -116,7 +124,6 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
 
     started = time.monotonic()
     deadline = started + timeout
-    await fetch.wait_turn(host)
     page_options = {
         "wait_for": p.wait_for,
         "wait_ms": p.wait_ms,
@@ -125,6 +132,7 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
     }
     transport = _transport(p, host, proxy)
     try:
+        await fetch.wait_turn(host, deadline)
         if transport == "http":
             result = await cloudflare.fetch_plain(p.url, host, headers, timeout, proxy)
         elif transport == "camoufox":
@@ -172,9 +180,13 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
             message = "extract_rules needs a text response, and the target sent binary data"
             return _answered(error_response(400, message), transport, message)
         try:
-            data = extract(result.text, p.rules, base_url=result.url)
+            data = await fetch.until(deadline, _extract_in_pool, result.text, p.rules, result.url)
         except RuleError as exc:
             return _answered(error_response(400, str(exc)), transport, str(exc))
+        except fetch.FetchError:
+            # The target sent its answer, so the request counts.
+            message = f"The target did not answer in {timeout:g} s"
+            return Outcome(error_response(500, message), True, fetch.TIMEOUT, transport, message)
         return _answered(JSONResponse(data, result.status, headers=out_headers), transport)
 
     response = Response(
@@ -184,3 +196,8 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
         headers=out_headers,
     )
     return _answered(response, transport)
+
+
+def _extract_in_pool(text: str, rules: Any, base_url: str) -> asyncio.Future[dict[str, Any]]:
+    job = functools.partial(extract, text, rules, base_url=base_url)
+    return asyncio.get_running_loop().run_in_executor(_extract_pool, job)

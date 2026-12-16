@@ -35,8 +35,7 @@ async def writer(database):
 
 
 async def until(check) -> None:
-    # The checks read plain state that sets no event, so poll it.
-    while not check():  # noqa: ASYNC110
+    while not check():  # noqa: ASYNC110 (the state sets no event)
         await asyncio.sleep(0.01)
 
 

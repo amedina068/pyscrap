@@ -74,6 +74,14 @@ class Proxy:
             text = text.replace(secret, "***")
         return text
 
+    def anonymize(self, text: str) -> str:
+        """Hide the password, and replace the proxy host and port with the label."""
+        parts, label = urlsplit(self.url), self.label or "proxy"
+        for name in (parts.netloc.rpartition("@")[2], parts.hostname):
+            if name:
+                text = re.sub(re.escape(name), lambda _: label, text, flags=re.IGNORECASE)
+        return self.hide(text)
+
     def playwright(self) -> dict[str, str]:
         """The `proxy` option of a Playwright context."""
         parts = urlsplit(self.url)
@@ -106,7 +114,7 @@ def wrap_error(
     else:
         message = f"{type(exc).__name__}: {message}"
     via = proxy.label if proxy else ""
-    return FetchError(proxy.hide(message) if proxy else message, kind, via)
+    return FetchError(proxy.anonymize(message) if proxy else message, kind, via)
 
 
 async def check_target(url: str, proxy: Proxy | None) -> list[str]:

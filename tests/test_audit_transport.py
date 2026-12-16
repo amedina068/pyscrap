@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 
 import pytest
+from curl_cffi import CurlError
 
 from pyscrap import egress, fetch, guard
 
@@ -62,3 +63,18 @@ def test_a_page_larger_than_the_cap_is_a_fetch_error(monkeypatch, html):
 def test_a_page_at_the_cap_is_kept(monkeypatch):
     monkeypatch.setattr(fetch, "MAX_BODY_BYTES", 10)
     assert fetch.encode_page("é" * 5) == ("é" * 5).encode()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Failed to perform, curl: (5) Could not resolve proxy: Proxy.Example.com.",
+        "Failed to perform, curl: (7) Failed to connect to proxy.example.com port 3128 after 1 ms",
+        "net::ERR_PROXY_CONNECTION_FAILED at proxy.example.com:3128",
+    ],
+)
+def test_an_error_names_the_proxy_by_its_label(text):
+    proxy = fetch.Proxy(1, "http://user:pw@proxy.example.com:3128", "pool-a")
+    error = fetch.wrap_error(CurlError(text), proxy=proxy)
+    assert "proxy.example.com" not in str(error).lower()
+    assert "pool-a" in str(error)

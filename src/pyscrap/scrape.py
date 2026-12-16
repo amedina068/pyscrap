@@ -1,8 +1,12 @@
 """Run one scrape: pick the transport, read the target, build the response."""
 
+import asyncio
+import functools
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from typing import Any
 from urllib.parse import quote, urlsplit
 
 from fastapi.responses import JSONResponse, Response
@@ -19,6 +23,10 @@ log = logging.getLogger("pyscrap")
 
 # A scraped page must not run script on the origin of this server.
 SANDBOX = {"Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"}
+
+# extract_rules runs in these threads, so a slow XPath does not stop the event loop.
+# A thread cannot be killed: past the deadline the request ends, but the XPath runs on.
+_extract_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="pyscrap-extract")
 
 
 def error_response(status: int, message: str) -> JSONResponse:
@@ -116,7 +124,6 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
 
     started = time.monotonic()
     deadline = started + timeout
-    await fetch.wait_turn(host)
     page_options = {
         "wait_for": p.wait_for,
         "wait_ms": p.wait_ms,
@@ -125,6 +132,7 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
     }
     transport = _transport(p, host, proxy)
     try:
+        await fetch.wait_turn(host, deadline)
         if transport == "http":
             result = await cloudflare.fetch_plain(p.url, host, headers, timeout, proxy)
         elif transport == "camoufox":
@@ -136,19 +144,8 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
                 cloudflare.mark_stealth_host(host, proxy)
                 transport = "camoufox"
                 result = await cloudflare.browse(p.url, headers, deadline, **page_options)
-    except fetch.ForbiddenTarget as exc:
-        return _failed(400, str(exc), fetch.BLOCKED, transport)
-    except fetch.BadSelector as exc:
-        return _failed(400, str(exc), fetch.TARGET_ERROR, transport)
-    except fetch.FetchError as exc:
-        log.warning("fetch failed host=%s js=%s error=%s", host, p.render_js, redact(str(exc)))
-        via = f" through the proxy {exc.via}" if exc.via else ""
-        message = f"The target could not be read{via}: {exc}"
-        if exc.kind == fetch.TIMEOUT:
-            message = f"The target did not answer in {timeout:g} s{via}"
-        if exc.kind == fetch.CHALLENGE:
-            message = "The Cloudflare challenge did not finish"
-        return _failed(500, message, exc.kind, transport)
+    except (fetch.ForbiddenTarget, fetch.FetchError) as exc:
+        return _fetch_failed(exc, p, host, timeout, transport)
 
     log.info(
         "host=%s js=%s status=%s bytes=%s %.1fs",
@@ -172,9 +169,16 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
             message = "extract_rules needs a text response, and the target sent binary data"
             return _answered(error_response(400, message), transport, message)
         try:
-            data = extract(result.text, p.rules, base_url=result.url)
+            data = await fetch.until(deadline, _extract_in_pool, result.text, p.rules, result.url)
         except RuleError as exc:
             return _answered(error_response(400, str(exc)), transport, str(exc))
+        except fetch.FetchError:
+            # The target sent its answer, so the request counts.
+            message = f"The target did not answer in {timeout:g} s"
+            failed = error_response(500, message)
+            return Outcome(
+                failed, answered=True, kind=fetch.TIMEOUT, transport=transport, error=message
+            )
         return _answered(JSONResponse(data, result.status, headers=out_headers), transport)
 
     response = Response(
@@ -184,3 +188,30 @@ async def _scrape(p: ScrapeParams, headers: dict[str, str], proxy: fetch.Proxy |
         headers=out_headers,
     )
     return _answered(response, transport)
+
+
+def _fetch_failed(
+    exc: fetch.ForbiddenTarget | fetch.FetchError,
+    p: ScrapeParams,
+    host: str,
+    timeout: float,
+    transport: str,
+) -> Outcome:
+    """Give the status and the message for a target that could not be read."""
+    if isinstance(exc, fetch.ForbiddenTarget):
+        return _failed(400, str(exc), fetch.BLOCKED, transport)
+    if isinstance(exc, fetch.BadSelector):
+        return _failed(400, str(exc), fetch.TARGET_ERROR, transport)
+    log.warning("fetch failed host=%s js=%s error=%s", host, p.render_js, redact(str(exc)))
+    via = f" through the proxy {exc.via}" if exc.via else ""
+    message = f"The target could not be read{via}: {exc}"
+    if exc.kind == fetch.TIMEOUT:
+        message = f"The target did not answer in {timeout:g} s{via}"
+    if exc.kind == fetch.CHALLENGE:
+        message = "The Cloudflare challenge did not finish"
+    return _failed(500, message, exc.kind, transport)
+
+
+def _extract_in_pool(text: str, rules: Any, base_url: str) -> asyncio.Future[dict[str, Any]]:
+    job = functools.partial(extract, text, rules, base_url=base_url)
+    return asyncio.get_running_loop().run_in_executor(_extract_pool, job)

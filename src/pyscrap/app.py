@@ -7,23 +7,28 @@ See README.md.
 import asyncio
 import hmac
 import logging
+import sqlite3
 from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
 
+import fastapi
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
+from starlette.middleware.base import RequestResponseEndpoint
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from . import clock, cloudflare, config, db, fetch, keyfile, keys, requestlog, static_files
 from .admin import auth, routers
 from .config import Settings
 from .params import ParamError, parse_scrape_params
 from .redact import redact
-from .scrape import SANDBOX, error_response, run_scrape
+from .scrape import SANDBOX, Outcome, error_response, run_scrape
 
 router = APIRouter()
 log = logging.getLogger("pyscrap")
@@ -43,7 +48,7 @@ def boot(settings: Settings) -> Path:
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # serve boots first, so that a failure exits with a clear message. Each step is
     # idempotent. The boot here lets a test client or a bare uvicorn start the app.
     settings = config.of_app(app)
@@ -53,7 +58,7 @@ async def lifespan(app: FastAPI):
     yield
     # uvicorn stops new requests before this point. A step that fails does not stop the
     # next steps, so the log drain always runs. The database closes last.
-    steps = {
+    steps: dict[str, Callable[[], Awaitable[None]]] = {
         "chromium close": fetch.close_browser,
         "camoufox close": cloudflare.close,
         "log drain": lambda: requestlog.stop(timeout=5),
@@ -61,16 +66,16 @@ async def lifespan(app: FastAPI):
     for name, step in steps.items():
         try:
             await step()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a failed step must not stop the next steps
             reason = (str(exc) or type(exc).__name__).splitlines()[0]
             log.error("shutdown: %s failed: %s", name, redact(reason))
     app.state.db.close()
 
 
-def limit_admin_body(app):
+def limit_admin_body(app: ASGIApp) -> ASGIApp:
     """Answer 413 for an admin API body over the limit. Count the bytes as they arrive."""
 
-    async def middleware(scope, receive, send):
+    async def middleware(scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
         if scope["type"] != "http" or not path.startswith("/admin/api/"):
             return await app(scope, receive, send)
@@ -80,13 +85,13 @@ def limit_admin_body(app):
             return await JSONResponse(auth.problem(TOO_LARGE), 413)(scope, receive, send)
         received = 0
 
-        async def counted():
+        async def counted() -> Message:
             nonlocal received
             message = await receive()
             received += len(message.get("body", b""))
             if received > limit:
                 # FastAPI passes an HTTPException from the body read to the admin handler.
-                raise HTTPException(413, auth.problem(TOO_LARGE))
+                raise fastapi.HTTPException(413, auth.problem(TOO_LARGE))
             return message
 
         return await app(scope, counted, send)
@@ -122,7 +127,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return response
         if not request.url.path.startswith("/admin/"):
             return await http_exception_handler(request, exc)
-        body = exc.detail if isinstance(exc.detail, dict) else auth.problem(str(exc.detail))
+        # A FastAPI HTTPException can hold a dict. The starlette type says str.
+        detail: object = exc.detail
+        body = detail if isinstance(detail, dict) else auth.problem(str(detail))
         return JSONResponse(body, exc.status_code, exc.headers)
 
     @app.exception_handler(RequestValidationError)
@@ -135,7 +142,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(auth.problem(error["msg"], names[-1] if names else ""), 422)
 
     @app.middleware("http")
-    async def sandbox_api(request: Request, call_next):
+    async def sandbox_api(request: Request, call_next: RequestResponseEndpoint) -> Response:
         # This also covers the 404 and 405 answers that never reach run_scrape.
         response = await call_next(request)
         if request.url.path.startswith("/api/"):
@@ -165,7 +172,7 @@ def _env_label(request: Request, key: str) -> str | None:
     return None
 
 
-def _reserve(conn, key_id: int, month: str, quota: int) -> bool:
+def _reserve(conn: sqlite3.Connection, key_id: int, month: str, quota: int) -> bool:
     """Add 1 to the usage if the usage is below the quota. One statement, so no race."""
     cursor = conn.execute(
         "INSERT INTO key_usage (key_id, month, count) VALUES (?, ?, 1)"
@@ -175,7 +182,7 @@ def _reserve(conn, key_id: int, month: str, quota: int) -> bool:
     return cursor.rowcount == 1
 
 
-def _give_back(conn, key_id: int, month: str) -> None:
+def _give_back(conn: sqlite3.Connection, key_id: int, month: str) -> None:
     conn.execute(
         "UPDATE key_usage SET count = count - 1 WHERE key_id = ? AND month = ? AND count > 0",
         (key_id, month),
@@ -243,16 +250,23 @@ async def scrape(request: Request) -> Response:
     finally:
         if key is not None:
             in_flight[key.id] -= 1
-            # Only a target answer counts. The write is awaited, not queued.
-            answered = outcome is not None and outcome.answered
-            try:
-                if reserved and not answered:
-                    await database.write(partial(_give_back, key_id=key.id, month=reserved))
-                elif answered and not reserved:
-                    await db.add_usage(database, key.id)
-            except Exception:
-                # The caller still gets the target answer. The log has the id, not the key.
-                log.exception("usage write failed key_id=%s", key.id)
+            await _count_usage(database, key.id, reserved, outcome)
+
+
+async def _count_usage(
+    database: db.Database, key_id: int, reserved: str | None, outcome: Outcome | None
+) -> None:
+    """Give back the reserved unit when the target did not answer. Else count an answer."""
+    # Only a target answer counts. The write is awaited, not queued.
+    answered = outcome is not None and outcome.answered
+    try:
+        if reserved and not answered:
+            await database.write(partial(_give_back, key_id=key_id, month=reserved))
+        elif answered and not reserved:
+            await db.add_usage(database, key_id)
+    except Exception:
+        # The caller still gets the target answer. The log has the id, not the key.
+        log.exception("usage write failed key_id=%s", key_id)
 
 
 # uvicorn serves this app: `pyscrap.app:app`.

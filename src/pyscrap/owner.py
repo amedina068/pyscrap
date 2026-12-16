@@ -23,8 +23,8 @@ CREDENTIALS = "SELECT (SELECT password_hash FROM owner), (SELECT value FROM sett
 MIN_PASSWORD = 12
 MAX_PASSWORD = 1024
 PASSWORD_LENGTH = f"Use a password of {MIN_PASSWORD} to {MAX_PASSWORD} characters."
-BLANK_PASSWORD = "Use a password that has characters other than spaces."
-SURROGATE_PASSWORD = "Remove the invisible characters from the password."
+BLANK_PASSWORD = "Use a password that has characters other than spaces."  # noqa: S105 - a message
+SURROGATE_PASSWORD = "Remove the invisible characters from the password."  # noqa: S105 - a message
 NEW_LINK = (
     " Run pyscrap setup-url on the server."
     " With Docker, the command is docker exec pyscrap pyscrap setup-url."
@@ -88,7 +88,7 @@ def remove_token(data_dir: Path) -> None:
 
 
 def setup_url(config: Settings, token: str) -> str:
-    host = "localhost" if config.host == "0.0.0.0" else config.host
+    host = "localhost" if config.host == "0.0.0.0" else config.host  # noqa: S104 - no bind here
     return f"http://{host}:{config.port}/setup?token={token}"
 
 

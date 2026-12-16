@@ -60,7 +60,9 @@ async def test_a_cold_browser_launch_ends_at_the_request_deadline(monkeypatch, m
     started = time.monotonic()
     with pytest.raises(fetch.FetchError):
         if module is fetch:
-            await fetch.fetch_browser("http://example.com/", {}, started + 0.5, None, 0, False)
+            await fetch.fetch_browser(
+                "http://example.com/", {}, started + 0.5, None, 0, block_resources=False
+            )
         else:
             await cloudflare.browse("http://example.com/", {}, started + 0.5)
     assert time.monotonic() - started < 1.5
@@ -92,9 +94,9 @@ async def test_http_then_camoufox_then_http_share_one_deadline(monkeypatch):
 async def test_a_deadline_between_redirects_is_a_timeout(target, monkeypatch):
     check = fetch.check_target
 
-    async def slow_check(url, proxy):
+    async def slow_check(url):
         await asyncio.sleep(0.3)
-        return await check(url, proxy)
+        return await check(url)
 
     monkeypatch.setattr(fetch, "check_target", slow_check)
     with pytest.raises(fetch.FetchError) as error:

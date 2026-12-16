@@ -104,9 +104,9 @@ async def test_a_browser_sends_the_request_through_the_proxy(proxy, target, guar
         await (fetch if name == "chromium" else cloudflare)._get_browser()
         deadline = time.monotonic() + 20
         if name == "chromium":
-            args = (deadline, None, 0, False)
+            args = (deadline, None, 0)
             result = await fetch.fetch_browser(
-                via(target), {}, *args, proxy=fetch.Proxy(1, proxy.url)
+                via(target), {}, *args, block_resources=False, proxy=fetch.Proxy(1, proxy.url)
             )
         else:
             result = await cloudflare.browse(
@@ -169,7 +169,9 @@ async def test_a_proxied_page_cannot_reach_the_loopback_of_this_host(
         await (fetch if name == "chromium" else cloudflare)._get_browser()
         deadline = time.monotonic() + 20
         if name == "chromium":
-            await fetch.fetch_browser(pages.url + path, {}, deadline, None, 1500, False, user_proxy)
+            await fetch.fetch_browser(
+                pages.url + path, {}, deadline, None, 1500, block_resources=False, proxy=user_proxy
+            )
         else:
             await cloudflare.browse(pages.url + path, {}, deadline, wait_ms=1500, proxy=user_proxy)
         assert any(t.startswith(pages.url) for t in proxy.targets)

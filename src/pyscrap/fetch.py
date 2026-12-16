@@ -4,13 +4,24 @@ import asyncio
 import contextlib
 import re
 import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any, Protocol, cast
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 from curl_cffi import CurlECode, CurlError, CurlOpt
-from curl_cffi.requests import AsyncSession
+from curl_cffi.requests import AsyncSession, CookieTypes
+from curl_cffi.requests import Response as CurlResponse
 from curl_cffi.requests.exceptions import Timeout as CurlTimeout
-from playwright.async_api import Browser, Playwright, Route, WebSocketRoute, async_playwright
+from playwright.async_api import (
+    Browser,
+    Page,
+    Playwright,
+    Response,
+    Route,
+    WebSocketRoute,
+    async_playwright,
+)
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
@@ -18,13 +29,13 @@ from . import egress
 from .config import settings
 from .guard import (  # noqa: F401 (re-exports)
     HOST_CACHE_MAX,
-    ForbiddenTarget,
     _host_ok,
     assert_public,
     public_addresses,
     resolve,
     resolve_public,
 )
+from .guard import ForbiddenTarget as ForbiddenTarget  # noqa: PLC0414 - a re-export for mypy
 
 MAX_REDIRECTS = 10
 # A larger target body is a fetch error. Each redirect hop has this cap.
@@ -118,7 +129,7 @@ def wrap_error(
     return FetchError(proxy.anonymize(message) if proxy else message, kind, via)
 
 
-async def check_target(url: str, proxy: Proxy | None) -> list[str]:
+async def check_target(url: str) -> list[str]:
     """Run the guard. Return the checked addresses, or [] when the guard is off.
 
     A host with no address is a fetch error (500), so a proxy never resolves a name
@@ -142,7 +153,9 @@ def ms_left(deadline: float, kind: str = TIMEOUT) -> float:
     return left
 
 
-async def until(deadline: float | None, step, *args):
+async def until[*Ts, T](
+    deadline: float | None, step: Callable[[*Ts], Awaitable[T]], *args: *Ts
+) -> T:
     """Await `step(*args)`. At `deadline`, cancel it and raise a timeout FetchError.
 
     With no deadline, the step can wait with no limit.
@@ -157,7 +170,9 @@ async def until(deadline: float | None, step, *args):
 
 
 @contextlib.asynccontextmanager
-async def slot(lock: asyncio.Lock | asyncio.Semaphore, deadline: float | None):
+async def slot(
+    lock: asyncio.Lock | asyncio.Semaphore, deadline: float | None
+) -> AsyncIterator[None]:
     """Hold `lock`. Wait for it only until `deadline`."""
     await until(deadline, lock.acquire)
     try:
@@ -166,23 +181,31 @@ async def slot(lock: asyncio.Lock | asyncio.Semaphore, deadline: float | None):
         lock.release()
 
 
-async def within(deadline: float, kind: str, step, *args, **kwargs):
+class _Closable(Protocol):
+    async def close(self) -> None: ...
+
+
+async def within[C: _Closable](
+    deadline: float, kind: str, step: Callable[..., Awaitable[C]], *args: object, **kwargs: object
+) -> C:
     """Await a browser step that has no timeout. A page or context that comes too late is closed."""
     timeout = ms_left(deadline, kind) / 1000  # Past the deadline, the step does not start.
     task = asyncio.ensure_future(step(*args, **kwargs))
     done, _ = await asyncio.wait([task], timeout=timeout)
     if not done:
         _keep(task)
-        task.add_done_callback(
-            lambda t: (
-                t.cancelled() or t.exception() or _keep(asyncio.ensure_future(t.result().close()))
-            )
-        )
+        task.add_done_callback(_close_late)
         raise FetchError("the request deadline passed", kind)
     return task.result()
 
 
-async def ready(deadline: float, kind: str, get_browser):
+def _close_late[C: _Closable](task: asyncio.Future[C]) -> None:
+    """Close the page or context of a step that ended after its deadline."""
+    if not task.cancelled() and task.exception() is None:
+        _keep(asyncio.ensure_future(task.result().close()))
+
+
+async def ready[T](deadline: float, kind: str, get_browser: Callable[[], Awaitable[T]]) -> T:
     """Wait for the shared browser until `deadline`. A late cold launch goes on for the next request."""
     timeout = ms_left(deadline, kind) / 1000
     task = asyncio.ensure_future(get_browser())
@@ -195,10 +218,10 @@ async def ready(deadline: float, kind: str, get_browser):
 
 
 # The steps that go on after a deadline. The event loop keeps only a weak reference to a task.
-_background: set[asyncio.Task] = set()
+_background: set[asyncio.Future[Any]] = set()
 
 
-def _keep(task: asyncio.Task) -> None:
+def _keep(task: asyncio.Future[Any]) -> None:
     """Hold a strong reference to `task` until it ends."""
     _background.add(task)
     task.add_done_callback(_background.discard)
@@ -279,7 +302,7 @@ async def fetch_http(
     url: str,
     headers: dict[str, str],
     timeout: float,
-    cookies: dict[str, str] | None = None,
+    cookies: CookieTypes | None = None,
     impersonate: str = "chrome",
     proxy: Proxy | None = None,
 ) -> Result:
@@ -309,15 +332,24 @@ async def fetch_http(
                 content=response.content,
                 content_type=content_type,
                 text=response.text if is_text(content_type) else None,
-                headers=dict(response.headers),
+                # curl_cffi reads each header from a "Name: Value" line, so no value is None.
+                headers=cast(dict[str, str], dict(response.headers)),
                 initial_status=first_status,
             )
         raise FetchError(f"more than {MAX_REDIRECTS} redirects")
 
 
-async def _send(session, url, headers, deadline, proxy, method="GET", data=None):
+async def _send(
+    session: AsyncSession[CurlResponse],
+    url: str,
+    headers: dict[str, str],
+    deadline: float,
+    proxy: Proxy | None,
+    method: str = "GET",
+    data: bytes | None = None,
+) -> CurlResponse:
     """Send one request with no redirect. curl connects only to the address that the guard checked."""
-    addresses = await until(deadline, check_target, url, proxy)
+    addresses = await until(deadline, check_target, url)
     # With a proxy, the proxy resolves the name, so there is no pin.
     pin = _pin(url, [] if proxy else addresses)
     # curl stops a body past the cap, also a chunked body with no Content-Length.
@@ -325,7 +357,8 @@ async def _send(session, url, headers, deadline, proxy, method="GET", data=None)
     left = ms_left(deadline) / 1000  # Before the try, so it stays a timeout.
     try:
         return await session.request(
-            method,
+            # curl_cffi sends any method name. Its type lists only the common names.
+            method,  # type: ignore[arg-type]
             url,
             headers=headers,
             data=data,
@@ -351,7 +384,7 @@ def encode_page(html: str) -> bytes:
     return content
 
 
-def _pin(url: str, addresses: list[str]) -> dict:
+def _pin(url: str, addresses: list[str]) -> dict[CurlOpt, list[str]]:
     """Make curl connect only to the checked addresses, so a second DNS answer has no effect."""
     parts = urlsplit(url)
     host = parts.hostname or ""
@@ -421,14 +454,16 @@ async def close_browser() -> None:
     # new launch can start with the closed egress proxy.
     # Each step runs, also after a step that fails. The first error goes to the caller.
     async with _browser_lock:
-        steps = (_egress and _egress.close, _browser and _browser.close)
-        steps += (_playwright and _playwright.stop,)
+        steps: list[Callable[[], Awaitable[None]]] = []
+        steps += [_egress.close] if _egress else []
+        steps += [_browser.close] if _browser else []
+        steps += [_playwright.stop] if _playwright else []
         _browser = _playwright = _egress = None
         failed = None
-        for step in filter(None, steps):
+        for step in steps:
             try:
                 await step()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - the first error is raised after all the steps
                 failed = failed or exc
         if failed:
             raise failed
@@ -440,16 +475,17 @@ async def fetch_browser(
     deadline: float,
     wait_for: str | None,
     wait_ms: int,
+    *,
     block_resources: bool,
     proxy: Proxy | None = None,
 ) -> Result:
     global _browser_slots
     _browser_slots = _browser_slots or asyncio.Semaphore(settings().browser_concurrency)
-    await until(deadline, check_target, url, proxy)
+    await until(deadline, check_target, url)
 
     async with slot(_browser_slots, deadline):
         browser = await ready(deadline, TIMEOUT, _get_browser)
-        options = dict(CONTEXT)
+        options: dict[str, object] = dict(CONTEXT)
         if proxy:
             options["proxy"] = proxy.playwright()
         try:
@@ -461,16 +497,23 @@ async def fetch_browser(
         curl = PageCurl(deadline, proxy) if headers else None
         try:
             await context.route(
-                "**/*", lambda r: _guard_route(r, block_resources, proxy, headers, url, curl)
+                "**/*",
+                lambda r: _guard_route(
+                    r,
+                    block_resources=block_resources,
+                    headers=headers,
+                    target=url,
+                    curl=curl,
+                ),
             )
-            await context.route_web_socket("**/*", lambda ws: guard_web_socket(ws, proxy))
+            await context.route_web_socket("**/*", guard_web_socket)
             try:
                 page = await within(deadline, TIMEOUT, context.new_page)
                 response = await page.goto(url, wait_until="load", timeout=ms_left(deadline))
                 await page_steps(page, deadline, wait_for, wait_ms)
                 html = await _settled_content(page, deadline)
                 content = encode_page(html)
-                await _check_final_url(page.url, url, proxy, deadline)
+                await _check_final_url(page.url, url, deadline)
                 initial_status = await _first_status(response)
             except FetchError:
                 raise
@@ -495,19 +538,19 @@ async def fetch_browser(
                 await context.close()
 
 
-async def _check_final_url(final: str, url: str, proxy: Proxy | None, deadline: float) -> None:
+async def _check_final_url(final: str, url: str, deadline: float) -> None:
     """Refuse a page that a redirect took to a host that the guard refuses.
 
     Some Chromium builds show the empty 403 of the egress proxy as the page.
     """
     if final != url and final.startswith(("http:", "https:")):
         try:
-            await until(deadline, check_target, final, proxy)
+            await until(deadline, check_target, final)
         except ForbiddenTarget as exc:
             raise FetchError(str(exc)) from exc
 
 
-async def _first_status(response) -> int:
+async def _first_status(response: Response | None) -> int:
     """The status of the first answer. A route that curl fulfilled is also in the chain."""
     if response is None:
         return 200
@@ -522,7 +565,7 @@ async def _first_status(response) -> int:
 _BAD_SELECTOR = re.compile(r"while parsing|is not a valid (?:selector|XPath)")
 
 
-async def page_steps(page, deadline: float, wait_for: str | None, wait_ms: int) -> None:
+async def page_steps(page: Page, deadline: float, wait_for: str | None, wait_ms: int) -> None:
     """Run the wait steps after the page loads. Each step ends at `deadline`."""
     page.set_default_timeout(ms_left(deadline))
     if wait_for:
@@ -538,8 +581,8 @@ async def page_steps(page, deadline: float, wait_for: str | None, wait_ms: int) 
 
 async def _guard_route(
     route: Route,
+    *,
     block_resources: bool,
-    proxy: Proxy | None = None,
     headers: dict[str, str] | None = None,
     target: str = "",
     curl: "PageCurl | None" = None,
@@ -558,7 +601,7 @@ async def _guard_route(
         await route.continue_()
         return
     try:
-        await check_target(request.url, proxy)
+        await check_target(request.url)
     except (ForbiddenTarget, FetchError):
         await route.abort()
         return
@@ -593,17 +636,21 @@ class PageCurl:
         # All the requests go to one origin, so they share the pin in the session options.
         self.session = AsyncSession(impersonate="chrome")
         self.slots = asyncio.Semaphore(self.PAGE_SLOTS)
-        self.tasks: set[asyncio.Task] = set()
+        self.tasks: set[asyncio.Task[CurlResponse]] = set()
         self.failed: list[Exception] = []
         self.closed = False
 
-    async def send(self, url: str, headers: dict[str, str], method: str, data: bytes | None):
+    async def send(
+        self, url: str, headers: dict[str, str], method: str, data: bytes | None
+    ) -> CurlResponse:
         task = asyncio.ensure_future(self._send(url, headers, method, data))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
         return await task
 
-    async def _send(self, url, headers, method, data):
+    async def _send(
+        self, url: str, headers: dict[str, str], method: str, data: bytes | None
+    ) -> CurlResponse:
         try:
             await asyncio.wait_for(self.slots.acquire(), ms_left(self.deadline) / 1000)
         except TimeoutError:
@@ -640,28 +687,31 @@ async def _curl_route(route: Route, headers: dict[str, str], curl: PageCurl) -> 
     sent = {**sent, **headers, **({"cookie": cookie} if cookie else {})}
     data = request.post_data_buffer
     response = await curl.send(request.url, sent, request.method, data)
+    # curl_cffi reads each header from a "Name: Value" line, so no value is None.
     answer = {
-        k: v for k, v in response.headers.items() if forwardable(k) and k.lower() not in CURL_SETS
+        k: cast(str, v)
+        for k, v in response.headers.items()
+        if forwardable(k) and k.lower() not in CURL_SETS
     }
     # Playwright splits a Set-Cookie value on new lines.
-    if cookies := response.headers.get_list("set-cookie"):
+    if cookies := cast(list[str], response.headers.get_list("set-cookie")):
         answer["set-cookie"] = "\n".join(cookies)
     with contextlib.suppress(PlaywrightError):  # The page can be closed.
         await route.fulfill(status=response.status_code, headers=answer, body=response.content)
 
 
-async def guard_web_socket(ws: WebSocketRoute, proxy: Proxy | None = None) -> None:
+async def guard_web_socket(ws: WebSocketRoute) -> None:
     """Close a WebSocket to a private address. The HTTP route guard does not see WebSockets."""
     try:
         # ws:// becomes http://, and wss:// becomes https://.
-        await check_target("http" + ws.url.removeprefix("ws"), proxy)
+        await check_target("http" + ws.url.removeprefix("ws"))
     except (ForbiddenTarget, FetchError):
         await ws.close()
         return
     ws.connect_to_server()
 
 
-async def _settled_content(page, deadline: float) -> str:
+async def _settled_content(page: Page, deadline: float) -> str:
     # A page that redirects with JavaScript can be in the middle of a
     # navigation when the content is read. Wait for it, then try again.
     for _ in range(5):

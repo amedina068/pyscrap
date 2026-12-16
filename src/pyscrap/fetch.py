@@ -172,8 +172,11 @@ async def within(deadline: float, kind: str, step, *args, **kwargs):
     task = asyncio.ensure_future(step(*args, **kwargs))
     done, _ = await asyncio.wait([task], timeout=timeout)
     if not done:
+        _keep(task)
         task.add_done_callback(
-            lambda t: t.cancelled() or t.exception() or asyncio.ensure_future(t.result().close())
+            lambda t: (
+                t.cancelled() or t.exception() or _keep(asyncio.ensure_future(t.result().close()))
+            )
         )
         raise FetchError("the request deadline passed", kind)
     return task.result()
@@ -185,9 +188,20 @@ async def ready(deadline: float, kind: str, get_browser):
     task = asyncio.ensure_future(get_browser())
     done, _ = await asyncio.wait([task], timeout=timeout)
     if not done:
+        _keep(task)
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
         raise FetchError("the request deadline passed", kind)
     return task.result()
+
+
+# The steps that go on after a deadline. The event loop keeps only a weak reference to a task.
+_background: set[asyncio.Task] = set()
+
+
+def _keep(task: asyncio.Task) -> None:
+    """Hold a strong reference to `task` until it ends."""
+    _background.add(task)
+    task.add_done_callback(_background.discard)
 
 
 @dataclass

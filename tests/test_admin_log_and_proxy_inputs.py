@@ -38,6 +38,7 @@ def test_the_log_host_filter_finds_the_host_in_any_form(admin, host):
     rows = [ROW, {**ROW, "host": "other.example.org"}, ROW]
     conn.executemany(requestlog.INSERT, [[r[c] for c in requestlog.COLUMNS] for r in rows])
     conn.commit()
+    conn.close()
     ids = [r["id"] for r in admin.get("/admin/api/log", params={"host": host}).json()["rows"]]
     assert ids == [3, 1]
 

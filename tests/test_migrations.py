@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 
 import pytest
 from fixtures.race import race
@@ -17,13 +18,13 @@ def folder(tmp_path):
 
 
 def tables(path):
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         rows = conn.execute("SELECT name FROM sqlite_schema WHERE type = 'table'").fetchall()
     return {name for (name,) in rows}
 
 
 def user_version(path):
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         return conn.execute("PRAGMA user_version").fetchone()[0]
 
 
@@ -52,7 +53,7 @@ def test_two_processes_migrate_at_once(tmp_path, folder):
 
 def test_newer_schema_refuses_to_start(tmp_path, folder):
     path = tmp_path / "pyscrap.db"
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         conn.execute("PRAGMA user_version = 99")
     with pytest.raises(db.SchemaTooNewError, match="version 99"):
         db.migrate(path, folder)
@@ -73,7 +74,7 @@ SCHEMA = {
 def test_init_migration_creates_the_schema(tmp_path):
     path = tmp_path / "pyscrap.db"
     assert db.migrate(path) == 2
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         for table, columns in SCHEMA.items():
             found = [row[1] for row in conn.execute(f"PRAGMA table_info({table})")]
             assert found == columns.split(), table

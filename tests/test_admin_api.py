@@ -3,6 +3,7 @@
 import hashlib
 import threading
 import time
+from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock
 
@@ -118,7 +119,8 @@ def test_proxy_answers_show_display_and_never_the_password(admin, forward_proxy)
         ({"label": "a", "country": "usa"}, "country"),
     ):
         assert admin.post("/admin/api/proxies", json=body | {"url": URL}).json()["field"] == field
-    db.connect(settings().db_path).execute("UPDATE proxies SET url_encrypted = x'00'")
+    with closing(db.connect(settings().db_path)) as conn:
+        conn.execute("UPDATE proxies SET url_encrypted = x'00'")
     unreadable = admin.post(f"{path}/test")
     assert (unreadable.status_code, unreadable.json()["message"]) == (409, proxies.UNREADABLE)
     assert [admin.delete(path).status_code, admin.delete(path).status_code] == [204, 404]
@@ -202,6 +204,7 @@ def test_log_pages_have_no_duplicate_when_rows_arrive_and_filters_work(admin, mo
     assert (empty["rows"], empty["next_before"]) == ([], 57)
     last = admin.get("/admin/api/log", params={"label": "x", "host": "y", "before": 5}).json()
     assert (last["rows"], last["next_before"]) == ([], None)
+    conn.close()
 
 
 def test_a_combined_filter_walks_every_window_and_returns_each_match_once(admin):
@@ -214,6 +217,7 @@ def test_a_combined_filter_walks_every_window_and_returns_each_match_once(admin)
     conn.execute("BEGIN")
     conn.executemany(requestlog.INSERT, rows)
     conn.execute("COMMIT")
+    conn.close()
     found, params = [], {"label": "x", "errors": 1}
     for _ in range(5):  # Three windows of 100,000 ids. The walk must end before five pages.
         page = admin.get("/admin/api/log", params=params).json()
@@ -246,8 +250,8 @@ IN = " AND id>? AND id<?)"  # The scan stays in the id window.
 )
 def test_the_log_sql_uses_the_pinned_index(database, filters, plan):
     sql, args = log.query(**filters)
-    conn = db.connect(database.path)
-    assert [row[3] for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}", args)] == [plan]
+    with closing(db.connect(database.path)) as conn:
+        assert [row[3] for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}", args)] == [plan]
 
 
 def test_the_playground_scrapes_with_its_label_and_no_usage(admin, target, monkeypatch):
@@ -276,8 +280,8 @@ def test_the_playground_scrapes_with_its_label_and_no_usage(admin, target, monke
     )
     admin.portal.call(requestlog.drain)
     assert len(admin.get("/admin/api/log", params={"label": "playground"}).json()["rows"]) == 2
-    conn = db.connect(settings().db_path)
-    assert conn.execute("SELECT COUNT(*) FROM key_usage").fetchone() == (0,)
+    with closing(db.connect(settings().db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM key_usage").fetchone() == (0,)
     big = Outcome(Response(b"a" * 3_000_000, media_type="text/plain"), True, "ok", "http")
     monkeypatch.setattr(playground, "run_scrape", AsyncMock(return_value=big))
     cut = admin.post("/admin/api/playground", json={"url": "https://example.com"}).json()

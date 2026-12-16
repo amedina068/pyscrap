@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+from contextlib import closing
 
 import httpx
 import pytest
@@ -245,7 +246,8 @@ async def test_the_limiter_groups_ipv6_by_64_and_mapped_ipv4_as_ipv4(owned, five
 
 def test_a_login_or_setup_that_overlaps_owner_reset_gets_an_ended_session(app_client, monkeypatch):
     def wipe(*_):
-        owner.reset(db.connect(settings().db_path))
+        with closing(db.connect(settings().db_path)) as conn:
+            owner.reset(conn)
 
     body = {"token": owner.new_token(settings().data_dir), "password": PASSWORD}
     assert app_client.post("/admin/api/setup", json=body, headers=ORIGIN).status_code == 204

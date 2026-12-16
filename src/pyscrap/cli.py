@@ -10,14 +10,17 @@ import errno
 import json
 import os
 import re
+import socket
 import sqlite3
 import sys
 import tempfile
 import time
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
+from typing import NoReturn
 
 import uvicorn
 from pydantic import ValidationError
@@ -32,7 +35,7 @@ class BadInput(Exception):
 
 
 class _Parser(argparse.ArgumentParser):
-    def error(self, message: str):
+    def error(self, message: str) -> NoReturn:
         raise BadInput(message)
 
 
@@ -49,7 +52,7 @@ EXIT_CODES = "Exit codes: 0 success, 1 failed, 2 bad input, 3 conflict."
 
 
 def _parser() -> argparse.ArgumentParser:
-    common = argparse.ArgumentParser(add_help=False)
+    common = _Parser(add_help=False)
     common.add_argument("--json", action="store_true", help="print one JSON object on stdout")
     parser = _Parser(prog="pyscrap", epilog=f"{SETTINGS_HELP} {EXIT_CODES}")
     commands = parser.add_subparsers(dest="command")
@@ -88,7 +91,13 @@ def error(code: str, message: str, fix: str = "") -> dict[str, str]:
 
 
 def emit(
-    command: str, as_json: bool, data: dict, errors: list[dict], code: int = 1, text: str = ""
+    command: str,
+    data: Mapping[str, object],
+    errors: list[dict[str, str]],
+    code: int = 1,
+    text: str = "",
+    *,
+    as_json: bool,
 ) -> int:
     """Print the result. Return 0 with no errors, else the given exit code."""
     if as_json:
@@ -126,7 +135,7 @@ class _ReadyServer(uvicorn.Server):
     started_at = 0.0
     failed = False
 
-    async def startup(self, sockets=None) -> None:
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         await super().startup(sockets)
         database = db.Database(settings().db_path)
         try:
@@ -175,10 +184,10 @@ def serve(args: argparse.Namespace) -> int:
     started_at = time.monotonic()
     config = settings()
     if problem := boot_problem(config):
-        return emit("serve", args.json, {}, [problem])
+        return emit("serve", {}, [problem], as_json=args.json)
     # A warning, not a refusal, because an existing caller can use a short key.
     weak = [f"env:{n}" for n, key in enumerate(config.api_keys, 1) if len(key) < MIN_PUBLIC_KEY_LEN]
-    if config.host == "0.0.0.0" and weak:
+    if config.host == "0.0.0.0" and weak:  # noqa: S104 (a compare, not a bind)
         print(
             "! pyscrap listens on 0.0.0.0, and these env keys have fewer than"
             f" {MIN_PUBLIC_KEY_LEN} chars: {', '.join(weak)}. Use longer keys.",
@@ -208,13 +217,14 @@ def serve(args: argparse.Namespace) -> int:
     return 1 if server.failed else 0
 
 
-def read_db(path: Path) -> dict:
+def read_db(path: Path) -> dict[str, int | bool]:
     """Read the counts. Open the file read-write, so that a missing file is an error."""
     conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True)
     try:
 
         def one(sql: str) -> int:
-            return conn.execute(sql).fetchone()[0]
+            value: int = conn.execute(sql).fetchone()[0]
+            return value
 
         return {
             "schema_version": one("PRAGMA user_version"),
@@ -226,7 +236,7 @@ def read_db(path: Path) -> dict:
         conn.close()
 
 
-def db_problem(path: Path) -> tuple[dict, dict[str, str] | None]:
+def db_problem(path: Path) -> tuple[dict[str, int | bool], dict[str, str] | None]:
     try:
         return read_db(path), None
     except sqlite3.Error as exc:
@@ -256,11 +266,13 @@ def status(args: argparse.Namespace) -> int:
     config = settings()
     counts, problem = db_problem(config.db_path)
     browsers = {"chromium": chromium_present(config), "camoufox": camoufox_present()}
-    data = {"version": version("pyscrap"), "data_dir": str(config.data_dir)}
+    data: dict[str, object] = {"version": version("pyscrap"), "data_dir": str(config.data_dir)}
     data |= {"database_ok": problem is None, **counts, "browsers": browsers}
     lines = [f"{name}: {value}" for name, value in data.items() if name != "browsers"]
     lines += [f"{name}: {'ready' if ok else 'not installed'}" for name, ok in browsers.items()]
-    return emit("status", args.json, data, [problem] if problem else [], text="\n".join(lines))
+    return emit(
+        "status", data, [problem] if problem else [], text="\n".join(lines), as_json=args.json
+    )
 
 
 async def _launch_chromium(config: Settings) -> None:
@@ -270,13 +282,14 @@ async def _launch_chromium(config: Settings) -> None:
         await (await pw.chromium.launch(executable_path=config.chromium_path or None)).close()
 
 
-async def _launch_camoufox(config: Settings) -> None:
+async def _launch_camoufox(_config: Settings) -> None:
     # Check first. AsyncCamoufox downloads the browser when it is missing.
     if not camoufox_present():
         raise RuntimeError("Camoufox is not installed")
     from camoufox.async_api import AsyncCamoufox
 
-    async with AsyncCamoufox(headless=True, i_know_what_im_doing=True):
+    # camoufox ships no type hints.
+    async with AsyncCamoufox(headless=True, i_know_what_im_doing=True):  # type: ignore[no-untyped-call]
         pass
 
 
@@ -292,7 +305,7 @@ def launch_problem(name: str, config: Settings) -> dict[str, str] | None:
         fix = f"Set PYSCRAP_CHROMIUM_PATH={config.chromium_path} to a Chromium binary, or unset it."
     try:
         asyncio.run(asyncio.wait_for(launch(config), 60))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 (doctor reports each launch failure as a check)
         reason = (str(exc) or type(exc).__name__).splitlines()[0]
         return error(name, f"{name} did not launch: {reason}", fix)
     return None
@@ -305,7 +318,7 @@ SET_TIME = "Set the system time, for example: sudo timedatectl set-ntp true"
 
 def doctor(args: argparse.Namespace) -> int:
     config = settings()
-    errors = []
+    errors: list[dict[str, str]] = []
     if args.fix:
         try:
             config.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -325,16 +338,27 @@ def doctor(args: argparse.Namespace) -> int:
     errors += [problem for problem in found.values() if problem]
     checks = {name: "fail" if problem else "ok" for name, problem in found.items()}
     text = "\n".join(f"{result:4} {name}" for name, result in checks.items())
-    return emit("doctor", args.json, {"checks": checks}, errors, text=text)
+    return emit("doctor", {"checks": checks}, errors, text=text, as_json=args.json)
 
 
-def in_db(fn):
-    """Boot, then run fn(conn) in one BEGIN IMMEDIATE transaction. Return (result, problem)."""
+class BootFailed(Exception):
+    """A boot step failed. `problem` is the error to print."""
+
+    def __init__(self, problem: dict[str, str]) -> None:
+        super().__init__(problem["message"])
+        self.problem = problem
+
+
+def in_db[T](fn: Callable[[sqlite3.Connection], T]) -> T:
+    """Boot, then run fn(conn) in one BEGIN IMMEDIATE transaction.
+
+    Raise BootFailed when a boot step fails.
+    """
     if problem := boot_problem(settings()):
-        return None, problem
+        raise BootFailed(problem)
     database = db.Database(settings().db_path)
     try:
-        return asyncio.run(database.write(fn)), None
+        return asyncio.run(database.write(fn))
     finally:
         database.close()
 
@@ -354,15 +378,13 @@ def _input_problem(exc: keys.KeyInputError) -> dict[str, str]:
 
 def key_create(args: argparse.Namespace) -> int:
     try:
-        key, problem = in_db(
-            lambda conn: keys.create(conn, args.name, args.quota, args.concurrency)
-        )
+        key = in_db(lambda conn: keys.create(conn, args.name, args.quota, args.concurrency))
     except keys.KeyInputError as exc:
-        return emit(args.command, args.json, {}, [_input_problem(exc)], 2)
-    if problem:
-        return emit(args.command, args.json, {}, [problem])
+        return emit(args.command, {}, [_input_problem(exc)], 2, as_json=args.json)
+    except BootFailed as exc:
+        return emit(args.command, {}, [exc.problem], as_json=args.json)
     print("Copy the key now. pyscrap shows it only one time.", file=sys.stderr)
-    return emit(args.command, args.json, key, [], text=key["key"])
+    return emit(args.command, key, [], text=key["key"], as_json=args.json)
 
 
 def _one_line(name: str) -> str:
@@ -371,14 +393,15 @@ def _one_line(name: str) -> str:
 
 
 def key_list(args: argparse.Namespace) -> int:
-    found, problem = in_db(keys.list_keys)
-    if problem:
-        return emit(args.command, args.json, {"keys": []}, [problem])
+    try:
+        found = in_db(keys.list_keys)
+    except BootFailed as exc:
+        return emit(args.command, {"keys": []}, [exc.problem], as_json=args.json)
     rows = [
         f"{k['id']} {k['prefix']} {_one_line(k['name'])} revoked={k['revoked_at'] or 'no'}"
         for k in found
     ]
-    return emit(args.command, args.json, {"keys": found}, [], text="\n".join(rows))
+    return emit(args.command, {"keys": found}, [], text="\n".join(rows), as_json=args.json)
 
 
 def key_revoke(args: argparse.Namespace) -> int:
@@ -386,23 +409,27 @@ def key_revoke(args: argparse.Namespace) -> int:
     if args.ref.startswith("psk_") and len(args.ref) > 8:
         # Only 8 chars, so that the full key does not go to a log or a terminal history.
         fix = f"Use its id or its 8-character prefix: {args.ref[:8]}."
-        return emit(args.command, args.json, {}, [error("full_key", "This is a full key.", fix)], 2)
+        return emit(
+            args.command, {}, [error("full_key", "This is a full key.", fix)], 2, as_json=args.json
+        )
     try:
-        key, problem = in_db(lambda conn: keys.revoke(conn, args.ref))
+        key = in_db(lambda conn: keys.revoke(conn, args.ref))
     except keys.UnknownKey:
         problem = error("unknown_key", f"No key has the id or prefix {args.ref[:8]}.", see)
-        return emit(args.command, args.json, {}, [problem], 2)
+        return emit(args.command, {}, [problem], 2, as_json=args.json)
     except keys.AmbiguousKey:
         message = f"More than one key has the prefix {args.ref}. Revoke the key by its id."
-        return emit(args.command, args.json, {}, [error("ambiguous_key", message, see)], 2)
-    if problem:
-        return emit(args.command, args.json, {}, [problem])
+        return emit(args.command, {}, [error("ambiguous_key", message, see)], 2, as_json=args.json)
+    except BootFailed as exc:
+        return emit(args.command, {}, [exc.problem], as_json=args.json)
     if key["revoked_at"]:
         message = f"Key {key['id']} was already revoked at {key['revoked_at']}."
         fix = "No action is necessary. The key stays revoked."
-        return emit(args.command, args.json, key, [error("already_revoked", message, fix)], 3)
+        return emit(
+            args.command, key, [error("already_revoked", message, fix)], 3, as_json=args.json
+        )
     text = f"Revoked key {key['id']} ({_one_line(key['name'])})."
-    return emit(args.command, args.json, key, [], text=text)
+    return emit(args.command, key, [], text=text, as_json=args.json)
 
 
 def new_setup_url(conn: sqlite3.Connection) -> str | None:
@@ -413,39 +440,42 @@ def new_setup_url(conn: sqlite3.Connection) -> str | None:
 
 
 def setup_url(args: argparse.Namespace) -> int:
-    url, problem = in_db(new_setup_url)
-    if problem:
-        return emit(args.command, args.json, {}, [problem])
+    try:
+        url = in_db(new_setup_url)
+    except BootFailed as exc:
+        return emit(args.command, {}, [exc.problem], as_json=args.json)
     if url is None:
         fix = "Run pyscrap owner:reset to remove the owner."
         problem = error("owner_exists", "This instance already has an owner.", fix)
-        return emit(args.command, args.json, {}, [problem], 3)
-    return emit(args.command, args.json, {"setup_url": url}, [], text=url)
+        return emit(args.command, {}, [problem], 3, as_json=args.json)
+    return emit(args.command, {"setup_url": url}, [], text=url, as_json=args.json)
 
 
 def install(args: argparse.Namespace) -> int:
     """Boot the data dir. Without an owner, print a new setup URL. Running it again is safe."""
-    url, problem = in_db(new_setup_url)
-    if problem:
-        return emit(args.command, args.json, {}, [problem])
+    try:
+        url = in_db(new_setup_url)
+    except BootFailed as exc:
+        return emit(args.command, {}, [exc.problem], as_json=args.json)
     if url is None:
         # The same host and port as the setup URL.
         login = owner.setup_url(settings(), "").removesuffix("/setup?token=") + "/login"
         text = f"An owner exists. Log in at {login}."
-        return emit(args.command, args.json, {"status": "exists"}, [], text=text)
+        return emit(args.command, {"status": "exists"}, [], text=text, as_json=args.json)
     data = {"status": "needs_setup", "setup_url": url}
-    return emit(args.command, args.json, data, [], text=owner.setup_line(url))
+    return emit(args.command, data, [], text=owner.setup_line(url), as_json=args.json)
 
 
 def owner_reset(args: argparse.Namespace) -> int:
-    def reset(conn: sqlite3.Connection) -> str | None:
+    def reset(conn: sqlite3.Connection) -> str:
         owner.reset(conn)
-        return new_setup_url(conn)
+        return owner.setup_url(settings(), owner.new_token(settings().data_dir))
 
-    url, problem = in_db(reset)
-    if problem:
-        return emit(args.command, args.json, {}, [problem])
-    return emit(args.command, args.json, {"setup_url": url}, [], text=owner.setup_line(url))
+    try:
+        url = in_db(reset)
+    except BootFailed as exc:
+        return emit(args.command, {}, [exc.problem], as_json=args.json)
+    return emit(args.command, {"setup_url": url}, [], text=owner.setup_line(url), as_json=args.json)
 
 
 COMMANDS = {
@@ -482,9 +512,9 @@ def main(argv: list[str] | None = None) -> int:
     except BadInput as exc:
         command = next((arg for arg in argv if arg in COMMANDS), "")
         fix = f"Run pyscrap {command} --help." if command else "Run pyscrap --help."
-        return emit(command, "--json" in argv, {}, [error("bad_input", str(exc), fix)], 2)
+        return emit(command, {}, [error("bad_input", str(exc), fix)], 2, as_json="--json" in argv)
     try:
         settings()
     except (ValidationError, SettingsError) as exc:
-        return emit(args.command, args.json, {}, setting_problems(exc), 2)
+        return emit(args.command, {}, setting_problems(exc), 2, as_json=args.json)
     return COMMANDS[args.command](args)

@@ -19,5 +19,11 @@ export default defineConfig({
   },
   server: { proxy: { '/admin/api': api, '/api': api, '/health': api } },
   // globals lets Testing Library unmount the components after each test.
-  test: { environment: 'jsdom', globals: true, setupFiles: ['src/setupTests.ts'] },
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    setupFiles: ['src/setupTests.ts'],
+    // jsdom with coverage is slow on a busy machine. 5 s timed out at a load of 40 on 12 cores.
+    testTimeout: 20_000,
+  },
 })

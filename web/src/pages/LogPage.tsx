@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { request } from '../api'
+import { TableScroll } from '../components/TableScroll'
 import { Time } from '../components/Time'
 
 type Row = { id: number; created_at: string; key_label: string; host: string; status: number
@@ -127,9 +128,7 @@ export function LogPage() {
         : <p>No requests yet. Run a test in the Playground, or point your client at this URL:{' '}
           <code>{location.origin}/api/v1/</code></p>)}
       {!!rows?.length && (
-        // The table has no control, so the scroll box takes the focus. Then a keyboard user can scroll it.
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- axe rule scrollable-region-focusable
-        <div className="table-scroll" tabIndex={0} role="region" aria-label="Log rows">
+        <TableScroll label="Log rows">
           <table>
             <thead>
               <tr>
@@ -150,7 +149,7 @@ export function LogPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       {ended && <p ref={end} tabIndex={-1}>End of the log.</p>}
       {log.hasNextPage && (

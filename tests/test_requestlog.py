@@ -115,7 +115,7 @@ def test_rows_follow_the_outcome_table(app_client, database, target, monkeypatch
     settings.cache_clear()
     get("test-key", f"{target.url}/html")  # 400 inside run_scrape
 
-    async def challenge(*args):
+    async def challenge(*args, **kwargs):
         raise fetch.FetchError("no clearance", fetch.CHALLENGE)
 
     monkeypatch.setattr(cloudflare, "fetch_plain", challenge)

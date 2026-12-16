@@ -51,7 +51,7 @@ test('create checks the fields, sends one request, and moves the focus to the fi
   expect(name.getAttribute('aria-describedby')).toBe(screen.getByRole('alert').id)
   expect(screen.getByRole('alert').textContent).toBe('Type a name.')
   expect(fetch).toHaveBeenCalledTimes(2)
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ name: '', monthly_quota: null, max_concurrency: null })
+  expect(JSON.parse(fetch.mock.calls[1]![1].body)).toEqual({ name: '', monthly_quota: null, max_concurrency: null })
 })
 
 test('the new key shows one time, selected, Escape keeps it, and the key and the command copy', async () => {
@@ -60,8 +60,8 @@ test('the new key shows one time, selected, Escape keeps it, and the key and the
   fireEvent.click(await screen.findByRole('button', { name: 'Create key' }))
   type('Name', 'ci')
   fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-  const key = (await screen.findByLabelText('API key')) as HTMLInputElement
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ name: 'ci', monthly_quota: null, max_concurrency: null })
+  const key = (await screen.findByLabelText<HTMLInputElement>('API key'))
+  expect(JSON.parse(fetch.mock.calls[1]![1].body)).toEqual({ name: 'ci', monthly_quota: null, max_concurrency: null })
   expect([key.value, key.readOnly, key.selectionStart, key.selectionEnd]).toEqual([KEY, true, 0, KEY.length])
   expect(key.hasAttribute('size')).toBe(false)
   expect(document.activeElement).toBe(key)
@@ -139,4 +139,19 @@ test('revoke needs a confirm, sends one request, announces the result and moves 
   expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Keys' }))
   expect(fetch).toHaveBeenCalledTimes(3)
   expect(fetch.mock.calls[1]).toEqual(['/admin/api/keys/1/revoke', expect.objectContaining({ method: 'POST' })])
+})
+
+test('Cancel and Escape do not close the dialog while the key is in creation', async () => {
+  const fetch = answers([200, []])
+  slow(fetch, 201, { ...row, key: KEY })
+  renderWithClient(<KeysPage />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Create key' }))
+  type('Name', 'ci')
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  await screen.findByRole('button', { name: 'Creating…' })
+  const cancel = screen.getByRole('button', { name: 'Cancel' })
+  expect(cancel.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(cancel)
+  escape()
+  expect((await screen.findByLabelText<HTMLInputElement>('API key')).value).toBe(KEY)
 })

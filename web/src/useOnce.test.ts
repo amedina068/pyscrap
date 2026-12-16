@@ -36,3 +36,17 @@ test('useOnce runs a new call after the first one fails', async () => {
   result.current(fail)
   expect(runs).toBe(2)
 })
+
+test('useOnce runs a new call after the first one throws before it returns a promise', async () => {
+  const { result } = renderHook(() => useOnce())
+  let runs = 0
+  const fail = (): Promise<void> => {
+    runs += 1
+    throw new Error('no')
+  }
+
+  expect(() => result.current(fail)).not.toThrow()
+  await tick()
+  result.current(fail)
+  expect(runs).toBe(2)
+})

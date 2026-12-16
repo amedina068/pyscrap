@@ -20,7 +20,7 @@ function Demo({ name, keep = true, children }: DemoProps) {
             setOpen(false)
             setGone(!keep)
           }}
-          initialFocus={children ? cancel : undefined}
+          {...(children ? { initialFocus: cancel } : {})}
         >
           {children}
           {children && <button type="button" ref={cancel}>Cancel</button>}
@@ -41,7 +41,7 @@ test('the dialog traps Tab, closes on Esc, and returns the focus to the trigger'
   render(<Demo name="Revoke key"><button type="button">Revoke</button></Demo>)
   const { trigger, dialog } = open('Revoke key')
   expect(dialog.hasAttribute('open')).toBe(true)
-  const [first, last] = within(dialog).getAllByRole('button')
+  const [first, last] = within(dialog).getAllByRole('button') as [HTMLElement, HTMLElement]
   expect(document.activeElement).toBe(last)
   fireEvent.keyDown(last, { key: 'Tab' })
   expect(document.activeElement).toBe(first)

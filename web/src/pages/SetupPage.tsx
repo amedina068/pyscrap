@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { setup, setupStatus, type ApiError } from '../api'
+import { useOnce } from '../useOnce'
 import { focusHeading, navigate } from '../useRoute'
 
 // The tab keeps the token, so that a reload keeps the form. Storage can be blocked.
@@ -34,6 +35,7 @@ export function SetupPage() {
   const [problem, setProblem] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const client = useQueryClient()
+  const once = useOnce()
   const check = useQuery({ queryKey: ['setup-token', token], queryFn: () => setupStatus(token) })
   const save = useMutation<void, ApiError>({
     mutationFn: () => setup(token, password),
@@ -45,11 +47,11 @@ export function SetupPage() {
     // The button is disabled during the request, so the focus goes back to the field.
     onError: () => field.current?.focus(),
   })
-  function submit(event: FormEvent) {
+  function submit(event: SubmitEvent) {
     event.preventDefault()
     const text = passwordProblem(password)
     setProblem(text)
-    if (!text) save.mutate()
+    if (!text) once(() => save.mutateAsync())
   }
   const linkError =
     check.data?.token_ok === false ? check.data.message

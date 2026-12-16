@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react'
 
 // Screen readers read this text, but it takes no space on the screen.
 const HIDDEN: CSSProperties = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0,
-  overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 }
+  overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap', border: 0 }
 
 /**
  * A UTC timestamp of the API in local time. The tooltip shows the UTC time. Keyboard, touch and

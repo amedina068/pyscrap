@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { request, type ApiError } from '../api'
-import { Dialog } from '../components/Dialog'
+import { Dialog, type Close } from '../components/Dialog'
+import { Field } from '../components/Field'
+import { TableScroll } from '../components/TableScroll'
 import { Time } from '../components/Time'
 import { useOnce } from '../useOnce'
 
 type Key = { id: number; name: string; prefix: string; monthly_quota: number | null
   max_concurrency: number | null; revoked_at: string | null; last_used_at: string | null; used: number }
 type Form = { name: string; monthly_quota: string; max_concurrency: string }
-/** Close a dialog. A message goes to the status line. */
-type Close = (message?: string) => void
 
 const POSITIVE = 'Use a whole number above 0, or leave it empty.'
 const HINTS: Partial<Record<keyof Form, string>> = {
@@ -43,9 +43,7 @@ export function KeysPage() {
       {list.error && <p role="alert">{list.error.message}</p>}
       {list.data?.length === 0 && <p>No API keys yet. Create one to start scraping.</p>}
       {!!list.data?.length && (
-        // When all keys are revoked, the box has no button, so it takes the focus for the keyboard.
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- A keyboard user must scroll it.
-        <div className="table-scroll" role="region" aria-label="Keys" tabIndex={0}>
+        <TableScroll label="Keys">
           <table>
             <thead>
               <tr>
@@ -75,7 +73,7 @@ export function KeysPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       {creating && <CreateKey onClose={() => setCreating(false)} />}
       {revoking && <RevokeKey apiKey={revoking} onClose={closeRevoke} />}
@@ -98,7 +96,7 @@ function CreateKey({ onClose }: { onClose: () => void }) {
     setError({ field, message })
     document.getElementById(`key-${field}`)?.focus()
   }
-  const submit = (event: FormEvent) => {
+  const submit = (event: SubmitEvent) => {
     event.preventDefault()
     const numbers = ['monthly_quota', 'max_concurrency'] as const
     const bad = numbers.find((name) => form[name] && !/^[1-9]\d*$/.test(form[name]))
@@ -112,25 +110,19 @@ function CreateKey({ onClose }: { onClose: () => void }) {
     })
   }
   const field = (name: keyof Form, label: string) => {
-    const bad = error?.field === name
     const hint = HINTS[name]
-    const described = [hint && `key-${name}-hint`, bad && `key-${name}-error`].filter(Boolean).join(' ')
     return (
-      <p>
-        <label htmlFor={`key-${name}`}>{label}</label>{' '}
-        <input id={`key-${name}`} value={form[name]} required={name === 'name'}
-          maxLength={name === 'name' ? 100 : undefined}
-          inputMode={hint ? 'numeric' : undefined} placeholder={hint ? 'No limit' : undefined}
-          aria-invalid={bad || undefined} aria-describedby={described || undefined}
-          onChange={(event) => setForm({ ...form, [name]: event.target.value })} />
-        {hint && <small id={`key-${name}-hint`}> {hint}</small>}
-        {bad && <>{' '}<span id={`key-${name}-error`} role="alert">{error.message}</span></>}
-      </p>
+      <Field prefix="key" name={name} label={label} hint={hint} error={error} value={form[name]}
+        required={name === 'name'} maxLength={name === 'name' ? 100 : undefined}
+        inputMode={hint ? 'numeric' : undefined} placeholder={hint ? 'No limit' : undefined}
+        onChange={(event) => setForm({ ...form, [name]: event.target.value })} />
     )
   }
   // The app shows the key one time only, so Escape does not close it. Only Done closes it.
+  // A close during the request would lose the key, so Cancel and Escape wait for the answer.
+  const cancel = create.data || create.isPending ? () => { /* Wait. */ } : onClose
   return (
-    <Dialog title={create.data ? 'Your new key' : 'Create key'} onClose={create.data ? () => {} : onClose}>
+    <Dialog title={create.data ? 'Your new key' : 'Create key'} onClose={cancel}>
       {create.data ? (
         <>
           <NewKey value={create.data.key} />
@@ -146,7 +138,9 @@ function CreateKey({ onClose }: { onClose: () => void }) {
             <button type="submit" aria-disabled={create.isPending || undefined}>
               {create.isPending ? 'Creating…' : 'Create'}
             </button>
-            <button type="button" onClick={onClose}>Cancel</button>
+            <button type="button" aria-disabled={create.isPending || undefined} onClick={cancel}>
+              Cancel
+            </button>
           </div>
         </form>
       )}

@@ -12,7 +12,7 @@ const lost = { ...row, id: 8, label: 'Old', error: 'Cannot decrypt this proxy. A
 const REASON = 'Proxy authentication failed'
 const COUNTRY = 'Use two letters, for example us.'
 const body = (fetch: ReturnType<typeof answers>, call: number) =>
-  JSON.parse(fetch.mock.calls[call][1].body)
+  JSON.parse(fetch.mock.calls[call]![1].body)
 // The Dialog sends the focus to the heading of <main> when its trigger is gone.
 const renderPage = () => renderWithClient(<main><ProxiesPage /></main>)
 
@@ -36,7 +36,7 @@ test('a test keeps the focus, sends one request, announces the reason, and an un
   expect(button.getAttribute('aria-disabled')).toBe('true')
   expect(document.activeElement).toBe(button)
   await waitFor(() => expect(status.textContent).toBe(`${row.label}: the test failed. ${REASON}`))
-  expect(fetch.mock.calls[1][0]).toBe('/admin/api/proxies/7/test')
+  expect(fetch.mock.calls[1]![0]).toBe('/admin/api/proxies/7/test')
   await waitFor(() => expect(screen.getByRole('row', { name: /Home/ }).textContent).toMatch(`Failed: ${REASON}`))
   expect(fetch).toHaveBeenCalledTimes(3)
   expect(document.activeElement).toBe(button)
@@ -89,7 +89,7 @@ test('a 400 at the URL shows under it, and edit keeps the stored URL', async () 
   fireEvent.click(screen.getByLabelText('Enabled'))
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(fetch.mock.calls[2][1].method).toBe('PUT')
+  expect(fetch.mock.calls[2]![1].method).toBe('PUT')
   expect(body(fetch, 2)).toEqual({ label: row.label, url: null, country: 'us', premium: true, enabled: false })
   expect(screen.getByRole('status').textContent).toBe(`Proxy ${row.label} saved.`)
 })
@@ -119,7 +119,7 @@ test('a second delete with the same text clears the status first, so it is annou
   renderPage()
   const status = screen.getByRole('status')
   for (const proxy of [row, twin]) {
-    fireEvent.click((await screen.findAllByRole('button', { name: `Delete ${proxy.label}` }))[0])
+    fireEvent.click((await screen.findAllByRole('button', { name: `Delete ${proxy.label}` }))[0]!)
     expect(status.textContent).toBe('')
     const dialog = screen.getByRole('dialog', { name: 'Delete proxy' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))

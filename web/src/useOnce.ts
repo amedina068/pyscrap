@@ -9,6 +9,9 @@ export function useOnce() {
   return (run: () => Promise<unknown>) => {
     if (busy.current) return
     busy.current = true
-    run().catch(() => {}).finally(() => { busy.current = false }) // onError shows the error.
+    // The executor turns a throw before the first await into a rejection, so the lock opens.
+    new Promise((resolve) => { resolve(run()) })
+      .catch(() => { /* onError shows the error. */ })
+      .finally(() => { busy.current = false })
   }
 }

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { ApiError, login, queryClient, request, setupStatus } from './api'
 import { answers } from './testing'
 import { safeNext } from './useRoute'
@@ -37,6 +37,16 @@ test('a login 401 shows its message and does not redirect', async () => {
 test('a network failure is an ApiError with status 0', async () => {
   answers(null)
   await expect(request('/keys')).rejects.toEqual(new ApiError(0, 'Cannot reach the server.'))
+})
+
+test('a 200 that is not JSON is an ApiError', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('<html>', { status: 200 })))
+  await expect(request('/keys')).rejects.toEqual(new ApiError(200, 'The server answer is not valid JSON.'))
+})
+
+test.each([null, 'Bad Gateway', { message: 5, field: [] }])('a 502 with the body %j is an ApiError', async (body) => {
+  answers([502, body])
+  await expect(request('/keys')).rejects.toEqual(new ApiError(502, 'The server answered 502.'))
 })
 
 test.each([

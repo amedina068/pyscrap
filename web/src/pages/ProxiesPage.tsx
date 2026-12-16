@@ -1,7 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState, type InputHTMLAttributes } from 'react'
+import { useRef, useState } from 'react'
 import { request, type ApiError } from '../api'
-import { Dialog } from '../components/Dialog'
+import { Dialog, type Close } from '../components/Dialog'
+import { Field } from '../components/Field'
+import { TableScroll } from '../components/TableScroll'
 import { Time } from '../components/Time'
 import { useOnce } from '../useOnce'
 
@@ -11,8 +13,6 @@ type Proxy = {
   last_check_error: string | null; last_exit_ip: string | null; error: string | null
 }
 type Check = { ok: boolean; exit_ip: string | null; latency_ms: number; reason: string | null }
-/** Close a dialog. A message goes to the status line. */
-type Close = (message?: string) => void
 
 export function ProxiesPage() {
   const client = useQueryClient()
@@ -53,9 +53,7 @@ export function ProxiesPage() {
         </p>
       )}
       {!!list.data?.length && (
-        // The buttons scroll the box only to themselves, so the box takes the focus for the keyboard.
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- A keyboard user must scroll it.
-        <div className="table-scroll" role="region" aria-label="Proxies" tabIndex={0}>
+        <TableScroll label="Proxies">
           <table>
             <thead>
               <tr>
@@ -65,7 +63,7 @@ export function ProxiesPage() {
             </thead>
             <tbody>
               {list.data.map((proxy) => {
-                const testing = check.isPending && check.variables?.id === proxy.id
+                const testing = check.isPending && check.variables.id === proxy.id
                 return (
                   <tr key={proxy.id}>
                     <th scope="row">{proxy.label}</th>
@@ -98,7 +96,7 @@ export function ProxiesPage() {
               })}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       {editing && <ProxyForm proxy={editing === 'new' ? null : editing} onClose={close} />}
       {deleting && <DeleteProxy proxy={deleting} onClose={close} />}
@@ -138,7 +136,7 @@ function ProxyForm({ proxy, onClose }: { proxy: Proxy | null; onClose: Close }) 
       : request<Proxy>('/proxies', { method: 'POST', body })
   }, onClose, (saved) => `Proxy ${saved.label} ${proxy ? 'saved' : 'added'}.`)
   const field = (name: 'label' | 'url' | 'country') => ({
-    name, error: save.error, value: form[name],
+    prefix: 'proxy', name, error: save.error, value: form[name], autoComplete: 'off', spellCheck: false,
     onChange: (event: { target: { value: string } }) =>
       setForm({ ...form, [name]: event.target.value }),
   })
@@ -173,26 +171,6 @@ function ProxyForm({ proxy, onClose }: { proxy: Proxy | null; onClose: Close }) 
         </div>
       </form>
     </Dialog>
-  )
-}
-
-type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
-  name: string; label: string; hint?: string; error: ApiError | null
-}
-
-/** A labelled input. The API error of this field shows under it and marks it invalid. */
-function Field({ name, label, hint, error, ...input }: FieldProps) {
-  const id = `proxy-${name}`
-  const bad = error?.field === name
-  const described = [hint && `${id}-hint`, bad && `${id}-error`].filter(Boolean).join(' ')
-  return (
-    <p>
-      <label htmlFor={id}>{label}</label>{' '}
-      <input id={id} name={name} aria-invalid={bad || undefined} autoComplete="off" spellCheck={false}
-        aria-describedby={described || undefined} {...input} />
-      {hint && <small id={`${id}-hint`}> {hint}</small>}
-      {bad && <>{' '}<span id={`${id}-error`} role="alert">{error.message}</span></>}
-    </p>
   )
 }
 

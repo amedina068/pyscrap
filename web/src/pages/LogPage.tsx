@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { request } from '../api'
+import { TableScroll } from '../components/TableScroll'
 import { Time } from '../components/Time'
 
 type Row = { id: number; created_at: string; key_label: string; host: string; status: number
@@ -67,7 +68,7 @@ export function LogPage() {
   const searching = log.hasNextPage && log.data?.pages.at(-1)?.rows.length === 0 && !log.isError
   const { fetchNextPage, isFetchingNextPage } = log
   useEffect(() => {
-    if (searching && !isFetchingNextPage) fetchNextPage()
+    if (searching && !isFetchingNextPage) void fetchNextPage()
   }, [searching, isFetchingNextPage, fetchNextPage])
   // The Load more button goes away on the last page. Keep the keyboard focus in the list.
   const ended = paged && !log.hasNextPage
@@ -127,9 +128,7 @@ export function LogPage() {
         : <p>No requests yet. Run a test in the Playground, or point your client at this URL:{' '}
           <code>{location.origin}/api/v1/</code></p>)}
       {!!rows?.length && (
-        // The table has no control, so the scroll box takes the focus. Then a keyboard user can scroll it.
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- axe rule scrollable-region-focusable
-        <div className="table-scroll" tabIndex={0} role="region" aria-label="Log rows">
+        <TableScroll label="Log rows">
           <table>
             <thead>
               <tr>
@@ -150,13 +149,13 @@ export function LogPage() {
               ))}
             </tbody>
           </table>
-        </div>
+        </TableScroll>
       )}
       {ended && <p ref={end} tabIndex={-1}>End of the log.</p>}
       {log.hasNextPage && (
         <button type="button" disabled={isFetchingNextPage || searching} onClick={() => {
           setPaged(true)
-          fetchNextPage()
+          void fetchNextPage()
         }}>
           {searching ? 'Searching…' : isFetchingNextPage ? 'Loading…' : 'Load more'}
         </button>

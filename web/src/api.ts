@@ -24,8 +24,7 @@ export async function request<T = void>(
     response = await fetch(`/admin/api${path}`, {
       method,
       credentials: 'same-origin',
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     })
   } catch {
     throw new ApiError(0, 'Cannot reach the server.')
@@ -38,11 +37,21 @@ export async function request<T = void>(
     navigate(`/login?next=${next}${reason}`, true)
   }
   if (!response.ok) {
-    const error = await response.json().catch(() => ({}))
-    const message = error.message ?? `The server answered ${response.status}.`
-    throw new ApiError(response.status, message, error.field ?? '')
+    const error: unknown = await response.json().catch(() => null)
+    const message = text(error, 'message') ?? `The server answered ${response.status}.`
+    throw new ApiError(response.status, message, text(error, 'field') ?? '')
   }
-  return (response.status === 204 ? undefined : await response.json()) as T
+  if (response.status === 204) return undefined as T
+  const data: unknown = await response.json().catch(() => {
+    throw new ApiError(response.status, 'The server answer is not valid JSON.')
+  })
+  return data as T
+}
+
+/** A string field of an error body, which can be any JSON or no JSON. */
+function text(body: unknown, name: 'message' | 'field'): string | undefined {
+  const value: unknown = typeof body === 'object' && body !== null ? Reflect.get(body, name) : undefined
+  return typeof value === 'string' ? value : undefined
 }
 
 // The setup and login calls show their own 401 and 403, so they do not redirect.

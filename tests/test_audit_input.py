@@ -67,6 +67,7 @@ def test_rules_nested_too_deep_are_a_rule_error():
         ({"timeout": "9" * 400}, 200),
         ({"extract_rules": "[" * 20_000}, 400),
         ({"extract_rules": '{"t": {"selector": 5}}'}, 400),
+        ({"extract_rules": '{"t": {"selector": "//p[re:test(., \'^(a+)+$\')]"}}'}, 400),
     ],
 )
 def test_the_route_never_answers_500_for_crafted_params(target, params, status):

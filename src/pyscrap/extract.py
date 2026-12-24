@@ -34,10 +34,22 @@ class RuleError(ValueError):
     """The extract_rules value is not valid."""
 
 
+class _Selector(Selector):
+    """A parsel Selector with no EXSLT prefixes.
+
+    parsel binds the `re` and `set` prefixes by default. The EXSLT regex
+    functions run a backtracking regex that can take minutes and holds the
+    GIL, so one rule can stop the server. Without the prefixes, an XPath that
+    uses them is not valid. XPath 1.0 cannot bind a prefix in the expression.
+    """
+
+    _default_namespaces: dict[str, str] = {}  # noqa: RUF012 - parsel reads this class attribute
+
+
 def extract(html: str, rules: dict[str, Any], base_url: str | None = None) -> dict[str, Any]:
     if not isinstance(rules, dict):
         raise RuleError("extract_rules must be a JSON object")
-    root = Selector(text=html, base_url=base_url or "")
+    root = _Selector(text=html, base_url=base_url or "")
     try:
         return _apply(root, rules)
     except RecursionError:

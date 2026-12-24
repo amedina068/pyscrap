@@ -109,6 +109,29 @@ def test_bad_rules():
         extract(PAGE, {"x": {"selector": "h1", "output": "markdown"}})
 
 
+@pytest.mark.parametrize(
+    "selector",
+    [
+        '//p[re:test(., "^(a+)+$")]',
+        '//p[re:match(., "(a+)+$")]',
+        '//p[re:replace(., "a", "g", "b")]',
+        "set:distinct(//p)",
+    ],
+)
+def test_xpath_exslt_extensions_are_refused(selector):
+    # The EXSLT regex functions run a backtracking regex that can take minutes
+    # and holds the GIL. The rule must fail fast with a RuleError (400).
+    page = "<p>" + "a" * 5 + "!</p>"
+    with pytest.raises(RuleError, match=r"is not valid"):
+        extract(page, {"x": {"selector": selector, "selector_type": "xpath"}})
+
+
+def test_xpath_exslt_refused_in_nested_rules():
+    rules = {"rows": {"selector": "li", "type": "list", "output": {"x": '//p[re:test(., "a")]'}}}
+    with pytest.raises(RuleError, match=r"is not valid"):
+        extract("<ul><li><p>a</p></li></ul>", rules)
+
+
 # Synthetic store pages with the shapes that real product listings use.
 PRODUCT_GRID = """
 <ul class="productGrid">

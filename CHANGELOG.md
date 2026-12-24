@@ -4,6 +4,12 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-24
+
+### Security
+
+- `extract_rules` refuses an XPath that uses the EXSLT `re:` or `set:` functions, with 400. Before, a crafted regex in an XPath used the CPU for minutes and stopped the server. Upgrade if you give API keys to other people.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added
@@ -45,5 +51,6 @@ All notable changes to this project are in this file. The format follows [Keep a
 - pyscrap refuses a setting out of range when it starts, and prints the variable with a fix (exit 2). Examples are a concurrency below 1, a port above 65535 and a timeout of 0.
 - `wait` and `timeout` take ASCII digits only. pyscrap ignores a value with other characters or with more than 9 digits.
 
-[Unreleased]: https://github.com/amedina068/pyscrap/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/amedina068/pyscrap/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/amedina068/pyscrap/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/amedina068/pyscrap/releases/tag/v0.1.0
